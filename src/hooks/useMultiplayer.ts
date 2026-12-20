@@ -98,12 +98,31 @@ export function useMultiplayer({
     if (!enabled || !playerAvatar) return;
     if (socketRef.current) return;
 
+    const configuredSocketUrl = (import.meta.env.VITE_SOCKET_URL as string | undefined)?.trim() || "";
+    const hostname = typeof window !== "undefined" ? window.location.hostname : "";
+    const isLocalhost =
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname === "[::1]";
+
+    // On production (non-localhost) without an explicit VITE_SOCKET_URL, run cleanly in single-player mode
+    // instead of spamming 404 requests to window.location.origin/socket.io/.
+    if (!configuredSocketUrl && !isLocalhost) {
+      setConnectionStatus("offline");
+      setPingMs(null);
+      setOnlineCount(1);
+      return;
+    }
+
     setConnectionStatus("connecting");
-    const socket = io({
+    const socketOptions = {
       reconnectionAttempts: 12,
       reconnectionDelay: 1500,
       reconnectionDelayMax: 15000,
-    });
+    };
+    const socket = configuredSocketUrl
+      ? io(configuredSocketUrl, socketOptions)
+      : io(socketOptions);
     socketRef.current = socket;
 
     const measurePing = () => {

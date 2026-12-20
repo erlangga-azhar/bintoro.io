@@ -80,6 +80,7 @@ async function startServer() {
           baseUri: ["'self'"],
         },
       },
+      crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
       crossOriginEmbedderPolicy: false,
       frameguard: process.env.STRICT_FRAME_OPTIONS === "true" ? { action: "sameorigin" } : false,
     })

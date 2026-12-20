@@ -32,6 +32,8 @@ import {
   TutorialModal,
 } from "./components/OverlayModals";
 import demakHeroBackdrop from "./assets/images/demak_hero_backdrop_1797724679646.jpg";
+import juruMudiSprite from "./assets/images/juru-mudi-sprite.png";
+import perahuJungSprite from "./assets/images/perahu-jung-sprite.png";
 import { useMultiplayer, type RemotePlayer } from "./hooks/useMultiplayer";
 import {
   AppScreenState,
@@ -1327,11 +1329,19 @@ function AppInner() {
     k.loadSprite("syahbandar", "/syahbandar.png");
     k.loadSprite("kakek_rawa", getEmojiUrl("👴"));
     k.loadSprite("bibit_bakau", getEmojiUrl("🌱"));
-    k.loadSprite("juru_mudi", getEmojiUrl("🧑‍✈️"));
+    try {
+      k.loadSprite("juru_mudi", juruMudiSprite);
+    } catch {
+      k.loadSprite("juru_mudi", getEmojiUrl("🧑‍✈️"));
+    }
     k.loadSprite("kembali_dermaga", getEmojiUrl("⚓"));
     k.loadSprite("pengukir_jepara", getEmojiUrl("🧔"));
     k.loadSprite("syahbandar_tuban", getEmojiUrl("👳"));
-    k.loadSprite("boat_prop", getEmojiUrl("⛵"));
+    try {
+      k.loadSprite("boat_prop", perahuJungSprite);
+    } catch {
+      k.loadSprite("boat_prop", getEmojiUrl("⛵"));
+    }
     k.loadSprite("enemy_raider", getEmojiUrl("🗡️"));
     k.loadSprite("enemy_boss", getEmojiUrl("🏴‍☠️"));
     Object.entries(INVENTORY_DETAILS).forEach(([key, val]) => {
@@ -1556,7 +1566,7 @@ function AppInner() {
                 "kangchill": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
                 "mancing": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
                 "kakek_rawa": { scale: 0.85, shadowY: 26, areaHeight: 40, areaOffset: 8 },
-                "juru_mudi": { scale: 0.9, shadowY: 26, areaHeight: 44, areaOffset: 8 },
+                "juru_mudi": { scale: 0.56, shadowY: 70, areaHeight: 110, areaOffset: 16 },
             };
             const props = npcProps[id] || { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 };
 
@@ -1604,15 +1614,15 @@ function AppInner() {
         makeFallbackNpc(DERMAGA_BINTORO_POS.x, DERMAGA_BINTORO_POS.y, 56, 189, 248, "juru_mudi", "Dermaga Bintoro");
         const boatProp = k.add([
             k.sprite("boat_prop"),
-            k.pos(DERMAGA_BINTORO_POS.x * TILE_SIZE + TILE_SIZE / 2, (DERMAGA_BINTORO_POS.y + 1.45) * TILE_SIZE),
+            k.pos(DERMAGA_BINTORO_POS.x * TILE_SIZE + TILE_SIZE / 2, (DERMAGA_BINTORO_POS.y + 1.5) * TILE_SIZE),
             k.anchor("center"),
             k.z(-1),
-            k.scale(1.15),
+            k.scale(0.62),
             "harborBoat"
         ]);
         boatProp.onUpdate(() => {
             if (lowGraphicsRef.current) return;
-            boatProp.pos.y = (DERMAGA_BINTORO_POS.y + 1.45) * TILE_SIZE + Math.sin(k.time() * 2.1) * 4;
+            boatProp.pos.y = (DERMAGA_BINTORO_POS.y + 1.5) * TILE_SIZE + Math.sin(k.time() * 2.1) * 4;
         });
         MANGROVE_INITIAL_SPOTS.forEach((spot) => {
             k.add([
@@ -1780,15 +1790,15 @@ function AppInner() {
         // Dock boat prop & return interactable
         const boat = k.add([
             k.sprite("boat_prop"),
-            k.pos(dockWorldX, dockWorldY + 1.35 * TILE_SIZE),
+            k.pos(dockWorldX, dockWorldY + 1.45 * TILE_SIZE),
             k.anchor("center"),
-            k.scale(1.2),
+            k.scale(0.66),
             k.z(-1),
             "harborBoat",
         ]);
         boat.onUpdate(() => {
             if (lowGraphicsRef.current) return;
-            boat.pos.y = dockWorldY + 1.35 * TILE_SIZE + Math.sin(k.time() * 2.2) * 4;
+            boat.pos.y = dockWorldY + 1.45 * TILE_SIZE + Math.sin(k.time() * 2.2) * 4;
         });
 
         cfg.npcs.forEach((pin) => {

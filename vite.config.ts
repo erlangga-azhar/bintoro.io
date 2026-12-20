@@ -1,11 +1,33 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, type Plugin} from 'vite';
+
+/**
+ * Workaround for an esbuild minifier bug triggered by Kaboom's pre-built
+ * TypeScript enum (`let Js; (O => ...)(Js ||= {});`). With build.minify=true,
+ * esbuild drops `let Js;` and emits `void 0 || (Xs = {})`, causing
+ * `ReferenceError: Xs is not defined` in strict ES modules when kaboom() runs.
+ */
+function fixKaboomEdgeMaskPlugin(): Plugin {
+  return {
+    name: 'fix-kaboom-edgemask-enum',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.includes('kaboom')) return null;
+      const pattern = /let\s+([A-Za-z0-9_$]+);(\([A-Za-z0-9_$]+=>\([^)]*HorizontalTop[^)]*\)\)\()\1\|\|=\{\}\);/;
+      if (!pattern.test(code)) return null;
+      return {
+        code: code.replace(pattern, 'const $1={};$2$1);'),
+        map: null,
+      };
+    },
+  };
+}
 
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [fixKaboomEdgeMaskPlugin(), react(), tailwindcss()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

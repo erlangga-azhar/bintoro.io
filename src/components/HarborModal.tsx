@@ -1,6 +1,11 @@
-import React from "react";
+import React, { useState } from "react";
 import { HarborDestination, RegionId } from "../data/gameData";
 import { playSound } from "../lib/audio";
+import harborDockBanner from "../assets/images/harbor-dock-banner.jpg";
+import harborJeparaCard from "../assets/images/harbor-jepara-card.jpg";
+import harborTubanCard from "../assets/images/harbor-tuban-card.jpg";
+import juruMudiSprite from "../assets/images/juru-mudi-sprite.png";
+import perahuJungSprite from "../assets/images/perahu-jung-sprite.png";
 
 interface HarborModalProps {
   isSidebarOpen: boolean;
@@ -22,6 +27,8 @@ const PORTS: {
   quizFlag: string;
   sailFlag: string;
   accent: string;
+  image: string;
+  imageAlt: string;
 }[] = [
   {
     id: "jepara",
@@ -32,6 +39,8 @@ const PORTS: {
     quizFlag: "jepara_quiz",
     sailFlag: "sail_jepara",
     accent: "border-amber-400/70",
+    image: harborJeparaCard,
+    imageAlt: "Ilustrasi pixel-art Pelabuhan Jepara dengan gerbang ukir kayu jati saat senja",
   },
   {
     id: "tuban",
@@ -42,6 +51,8 @@ const PORTS: {
     quizFlag: "tuban_quiz",
     sailFlag: "sail_tuban",
     accent: "border-sky-400/70",
+    image: harborTubanCard,
+    imageAlt: "Ilustrasi pixel-art Pelabuhan Tuban dengan dermaga batu dan kapal niaga rempah",
   },
 ];
 
@@ -55,6 +66,18 @@ export default function HarborModal({
   onQuickTravel,
   onClose,
 }: HarborModalProps) {
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const markFailed = (key: string) =>
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+
+  const bannerSrc =
+    currentRegion === "jepara"
+      ? harborJeparaCard
+      : currentRegion === "tuban"
+        ? harborTubanCard
+        : harborDockBanner;
+  const bannerKey = `banner_${currentRegion}`;
+
   return (
     <div
       className={`fixed inset-0 ${isSidebarOpen ? "md:pl-64" : ""} z-[65] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-mono pointer-events-auto`}
@@ -67,22 +90,23 @@ export default function HarborModal({
         }}
       />
 
-      <section className="relative w-full max-w-2xl bg-[#1A1C2C] border-4 border-[#564334] shadow-[8px_8px_0_0_rgba(0,0,0,0.7)] flex flex-col max-h-[88vh] overflow-hidden">
-        {/* Header */}
-        <header className="bg-[#272939] border-b-2 border-[#564334] px-4 py-3 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <span className="material-symbols-outlined text-sky-300 text-2xl">
-              directions_boat
-            </span>
-            <div>
-              <h2 className="text-[#ffb77d] text-base font-bold uppercase tracking-wider leading-tight">
-                {currentRegion === "open_world" ? "Dermaga Bintoro" : `Dermaga ${currentRegion === "jepara" ? "Jepara" : "Tuban"}`}
-              </h2>
-              <p className="text-[11px] text-[#ddc1ae]/75">
-                Fase 2 · Ekspedisi Pesisir Nusantara
-              </p>
-            </div>
-          </div>
+      <section className="relative w-full max-w-2xl bg-[#1A1C2C] border-4 border-[#564334] shadow-[8px_8px_0_0_rgba(0,0,0,0.75)] flex flex-col max-h-[90vh] overflow-hidden">
+        {/* Atmospheric Pixel-Art Harbor Hero Banner */}
+        <header className="relative h-36 sm:h-44 border-b-2 border-[#564334] bg-[#16283d] overflow-hidden shrink-0">
+          {!failedImages[bannerKey] ? (
+            <img
+              src={bannerSrc}
+              alt="Panorama dermaga Kesultanan Demak abad ke-15"
+              onError={() => markFailed(bannerKey)}
+              className="absolute inset-0 w-full h-full object-cover object-center [image-rendering:pixelated]"
+            />
+          ) : (
+            <div className="absolute inset-0 bg-gradient-to-b from-[#3d2518] via-[#1c3e5a] to-[#0f172a]" />
+          )}
+
+          {/* Warm sunset-to-obsidian scrim for sharp WCAG AA legibility */}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#1A1C2C] via-[#1A1C2C]/45 to-black/35" />
+
           <button
             type="button"
             onClick={() => {
@@ -90,16 +114,64 @@ export default function HarborModal({
               onClose();
             }}
             aria-label="Tutup dermaga"
-            className="w-10 h-10 flex items-center justify-center bg-[#1A1C2C] hover:bg-[#AC3232] border-2 border-[#564334] text-[#e1e1f7] cursor-pointer"
+            className="absolute top-3 right-3 z-20 w-10 h-10 flex items-center justify-center bg-[#1A1C2C]/90 hover:bg-[#AC3232] border-2 border-[#564334] text-[#e1e1f7] cursor-pointer"
           >
             <span className="material-symbols-outlined text-base">close</span>
           </button>
+
+          {/* Juru Mudi character portrait + harbor title */}
+          <div className="relative z-10 h-full px-4 pb-3 flex items-end justify-between gap-3">
+            <div className="flex items-end gap-3 min-w-0">
+              <div className="w-16 h-16 sm:w-20 sm:h-20 bg-[#1A1C2C]/80 border-2 border-[#ffb77d] shadow-[0_4px_12px_rgba(0,0,0,0.65)] flex items-center justify-center shrink-0 overflow-hidden">
+                {!failedImages.juruMudi ? (
+                  <img
+                    src={juruMudiSprite}
+                    alt="Juru Mudi Dermaga Bintoro"
+                    onError={() => markFailed("juruMudi")}
+                    className="w-full h-full object-contain [image-rendering:pixelated] scale-110"
+                  />
+                ) : (
+                  <span className="text-3xl" aria-hidden="true">🧭</span>
+                )}
+              </div>
+              <div className="min-w-0 pb-0.5">
+                <p className="text-[10px] sm:text-[11px] text-[#ffb77d] uppercase tracking-[0.18em] font-bold drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                  Juru Mudi · Ekspedisi Pesisir
+                </p>
+                <h2 className="text-white text-lg sm:text-xl font-black uppercase tracking-wider leading-tight truncate drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)]">
+                  {currentRegion === "open_world"
+                    ? "Dermaga Bintoro"
+                    : `Dermaga ${currentRegion === "jepara" ? "Jepara" : "Tuban"}`}
+                </h2>
+              </div>
+            </div>
+
+            {!failedImages.boatThumb && (
+              <img
+                src={perahuJungSprite}
+                alt="Perahu Jung Nusantara"
+                onError={() => markFailed("boatThumb")}
+                className="hidden sm:block w-24 h-24 object-contain [image-rendering:pixelated] drop-shadow-[0_4px_10px_rgba(0,0,0,0.85)] -mb-2 shrink-0"
+              />
+            )}
+          </div>
         </header>
 
         <div className="p-4 overflow-y-auto space-y-4">
           {!hasSuryaMajapahit && currentRegion === "open_world" ? (
             <div className="bg-[#272939] border-2 border-amber-500/50 p-5 text-center space-y-3">
-              <div className="text-4xl">🔒</div>
+              <div className="w-24 h-24 mx-auto flex items-center justify-center">
+                {!failedImages.lockedBoat ? (
+                  <img
+                    src={perahuJungSprite}
+                    alt="Perahu Jung menunggu izin berlayar"
+                    onError={() => markFailed("lockedBoat")}
+                    className="w-full h-full object-contain [image-rendering:pixelated] opacity-85"
+                  />
+                ) : (
+                  <span className="text-4xl" aria-hidden="true">🔒</span>
+                )}
+              </div>
               <h3 className="text-base font-bold text-[#ffb77d] uppercase tracking-wider">
                 Pelayaran Menunggu Izin Keraton
               </h3>
@@ -109,9 +181,9 @@ export default function HarborModal({
                 <strong>Masjid Agung Demak</strong> selesai dan kamu menerima pusaka{" "}
                 <strong className="text-yellow-300">Surya Majapahit</strong>.
               </p>
-              <div className="inline-block bg-[#1A1C2C] border border-[#564334] px-3 py-1.5 text-[11px] text-[#ddc1ae]">
-                Misi Demak selesai terlebih dahulu untuk membuka jalur laut.
-              </div>
+              <p className="text-[11px] text-[#ddc1ae]/85 pt-2 border-t border-[#564334]/60">
+                Selesaikan misi Demak terlebih dahulu untuk membuka jalur laut Nusantara.
+              </p>
             </div>
           ) : (
             <>
@@ -122,7 +194,7 @@ export default function HarborModal({
                     <div className="text-xs font-bold text-emerald-300 uppercase">
                       Kembali ke Zona Aman
                     </div>
-                    <div className="text-[11px] text-[#e1e1f7]/80">
+                    <div className="text-[11px] text-[#e1e1f7]/85">
                       Kadipaten Bintoro (Demak) selalu damai &amp; bebas pertempuran.
                     </div>
                   </div>
@@ -139,55 +211,63 @@ export default function HarborModal({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 {PORTS.map((port) => {
                   const isCurrent = currentRegion === port.id;
                   const sailedOnce = completedNpcs.includes(port.sailFlag);
                   const bossDone = completedNpcs.includes(port.bossFlag);
                   const relicOwned =
                     inventory.includes(port.relic) || completedNpcs.includes(port.quizFlag);
+                  const imgKey = `port_${port.id}`;
 
                   return (
                     <article
                       key={port.id}
-                      className={`bg-[#272939] border-2 ${port.accent} p-4 flex flex-col justify-between gap-3`}
+                      className={`bg-[#272939] border-2 ${port.accent} flex flex-col justify-between overflow-hidden`}
                     >
-                      <div className="space-y-2">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-sm font-bold text-[#ffb77d] uppercase tracking-wide">
-                            {port.title}
-                          </h3>
+                      <div>
+                        <div className="relative aspect-video bg-[#16283d] border-b border-[#564334] overflow-hidden">
+                          {!failedImages[imgKey] ? (
+                            <img
+                              src={port.image}
+                              alt={port.imageAlt}
+                              onError={() => markFailed(imgKey)}
+                              className="w-full h-full object-cover object-center [image-rendering:pixelated]"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-[#2a435c] to-[#1A1C2C] flex items-center justify-center">
+                              <span className="material-symbols-outlined text-4xl text-[#ffb77d]/60">
+                                sailing
+                              </span>
+                            </div>
+                          )}
+                          <div className="absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#272939] to-transparent" />
                           {isCurrent && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 bg-sky-900 border border-sky-400 text-sky-200 uppercase">
-                              Di Sini
+                            <span className="absolute top-2 right-2 text-[10px] font-bold px-2 py-0.5 bg-[#1A1C2C]/90 border border-sky-400 text-sky-200 uppercase">
+                              Lokasi Saat Ini
                             </span>
                           )}
                         </div>
-                        <p className="text-[11px] text-[#e1e1f7]/85 leading-relaxed">{port.desc}</p>
 
-                        <div className="flex flex-wrap gap-1.5 text-[10px] pt-1">
-                          <span
-                            className={`px-1.5 py-0.5 border ${
-                              bossDone
-                                ? "bg-emerald-950/70 border-emerald-400/70 text-emerald-300"
-                                : "bg-[#1A1C2C] border-[#564334] text-[#ddc1ae]/80"
-                            }`}
-                          >
-                            {bossDone ? "✓ Kapten Kalah" : "⚔️ Ada Kapten"}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 border ${
-                              relicOwned
-                                ? "bg-yellow-950/70 border-yellow-400/70 text-yellow-200"
-                                : "bg-[#1A1C2C] border-[#564334] text-[#ddc1ae]/80"
-                            }`}
-                          >
-                            {relicOwned ? `✓ ${port.relic}` : `🎁 ${port.relic}`}
-                          </span>
+                        <div className="p-3.5 space-y-2">
+                          <h3 className="text-sm font-bold text-[#ffb77d] uppercase tracking-wide">
+                            {port.title}
+                          </h3>
+                          <p className="text-[11px] text-[#e1e1f7]/85 leading-relaxed">{port.desc}</p>
+
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] pt-1 border-t border-[#564334]/50">
+                            <span className={bossDone ? "text-emerald-300" : "text-[#ddc1ae]/85"}>
+                              {bossDone ? "✓ Kapten Kalah" : "Kapten Aktif"}
+                            </span>
+                            <span className="text-[#564334]" aria-hidden="true">·</span>
+                            <span className={relicOwned ? "text-yellow-200" : "text-[#ddc1ae]/85"}>
+                              {relicOwned ? `✓ ${port.relic}` : port.relic}
+                            </span>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex flex-col gap-2 pt-1">
+                      <div className="px-3.5 pb-3.5 flex flex-col gap-2">
                         {!isCurrent && (
                           <button
                             type="button"
@@ -213,8 +293,8 @@ export default function HarborModal({
                           </button>
                         )}
                         {isCurrent && (
-                          <div className="text-center text-[11px] text-sky-200 py-1.5 bg-[#1A1C2C] border border-sky-500/40">
-                            Kamu sedang berada di {port.title}.
+                          <div className="text-center text-[11px] text-sky-200 py-2 bg-[#1A1C2C] border border-sky-500/40">
+                            Kamu sedang bersandar di {port.title}.
                           </div>
                         )}
                       </div>
@@ -223,8 +303,8 @@ export default function HarborModal({
                 })}
               </div>
 
-              <div className="text-[11px] text-[#ddc1ae]/75 border-t border-[#564334]/60 pt-3 flex items-center gap-2">
-                <span className="material-symbols-outlined text-amber-300 text-base">swords</span>
+              <div className="text-[11px] text-[#ddc1ae]/80 border-t border-[#564334]/60 pt-3 flex items-center gap-2">
+                <span className="material-symbols-outlined text-amber-300 text-base shrink-0">swords</span>
                 <span>
                   Di Jepara &amp; Tuban: <strong>Space / J / TEBAS</strong> untuk menebas Keris,{" "}
                   <strong>Shift / K / HINDAR</strong> untuk menghindar.

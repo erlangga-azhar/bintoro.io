@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" shape-rendering="crispEdges">
+  <!-- High-contrast Nusantara emblem frame -->
+  <rect x="0" y="0" width="64" height="64" rx="10" fill="#141626"/>
+  <rect x="3" y="3" width="58" height="58" rx="8" fill="#1d2038" stroke="#ffb77d" stroke-width="3"/>
+  <rect x="7" y="7" width="50" height="50" rx="5" fill="none" stroke="#8a5a32" stroke-width="1.5"/>
+
+  <!-- Subtle warm sunset glow behind emblem -->
+  <rect x="16" y="12" width="32" height="32" rx="16" fill="#4e2a17" opacity="0.65"/>
+
+  <!-- Golden Surya Majapahit 8-point crown star (pixel-crisp) -->
+  <g fill="#ffd54f">
+    <rect x="30" y="9" width="4" height="10"/>
+    <rect x="30" y="45" width="4" height="8"/>
+    <rect x="10" y="29" width="8" height="4"/>
+    <rect x="46" y="29" width="8" height="4"/>
+    <rect x="16" y="14" width="5" height="5"/>
+    <rect x="43" y="14" width="5" height="5"/>
+    <rect x="20" y="18" width="4" height="4" fill="#ffa726"/>
+    <rect x="40" y="18" width="4" height="4" fill="#ffa726"/>
+  </g>
+
+  <!-- Central bright solar core behind tiered mosque roof -->
+  <rect x="22" y="18" width="20" height="14" fill="#ffb300"/>
+  <rect x="26" y="20" width="12" height="10" fill="#ffe082"/>
+
+  <!-- Iconic 3-tiered Masjid Agung Demak pixel roof silhouette -->
+  <rect x="30" y="19" width="4" height="4" fill="#5d331a"/>
+  <rect x="26" y="23" width="12" height="3" fill="#a85b2a"/>
+  <rect x="22" y="26" width="20" height="4" fill="#7c3e1d"/>
+  <rect x="20" y="30" width="24" height="3" fill="#c97a3d"/>
+  <rect x="16" y="33" width="32" height="4" fill="#7c3e1d"/>
+  <rect x="14" y="37" width="36" height="4" fill="#a85b2a"/>
+  <rect x="12" y="41" width="40" height="3" fill="#542a14"/>
+
+  <!-- Teak wooden pillars & glowing arched doorway -->
+  <rect x="18" y="44" width="28" height="10" fill="#3a2113"/>
+  <rect x="16" y="44" width="3" height="10" fill="#d49b63"/>
+  <rect x="45" y="44" width="3" height="10" fill="#d49b63"/>
+  <rect x="24" y="44" width="2" height="10" fill="#a86d3b"/>
+  <rect x="38" y="44" width="2" height="10" fill="#a86d3b"/>
+  <rect x="28" y="46" width="8" height="8" fill="#ffb74d"/>
+  <rect x="30" y="48" width="4" height="6" fill="#fff3c4"/>
+
+  <!-- Crisp foundation base -->
+  <rect x="12" y="53" width="40" height="3" fill="#e6b87d"/>
+</svg>
