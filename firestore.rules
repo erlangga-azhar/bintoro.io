@@ -3,46 +3,134 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /{document=**} { allow read, write: if false; }
 
-    function isSignedIn() { return request.auth != null && request.auth.token.email_verified == true; }
-    function isValidId(id) { return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$'); }
+    function isVerifiedUser() {
+      return request.auth != null &&
+             request.auth.token.firebase.sign_in_provider != 'anonymous' &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() > 0 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
     function incoming() { return request.resource.data; }
     function existing() { return resource.data; }
 
+    function isValidAppState(state) {
+      return state is string &&
+             state in ['game', 'open_world', 'jepara', 'tuban', 'victory'];
+    }
+
+    function isSafeAvatar(val, maxLen) {
+      return val is string &&
+             val.size() <= maxLen &&
+             (val == '' ||
+              val.matches('^https://[^\\s"<>]+$') ||
+              val.matches('^data:image/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$'));
+    }
+
+    function isValidSelectedEquipment(data) {
+      return !data.keys().hasAny(['selectedEquipment']) ||
+             data.selectedEquipment == null ||
+             (data.selectedEquipment is string && data.selectedEquipment.size() <= 40) ||
+             (data.selectedEquipment is number && data.selectedEquipment >= 0 && data.selectedEquipment < 20);
+    }
+
+    function isValidPlayTime(data) {
+      return !data.keys().hasAny(['playTimeSeconds']) ||
+             (data.playTimeSeconds is number && data.playTimeSeconds >= 0 && data.playTimeSeconds <= 864000);
+    }
+
+    function isMonotonicPlayTime() {
+      return !incoming().keys().hasAny(['playTimeSeconds']) ||
+             !existing().keys().hasAny(['playTimeSeconds']) ||
+             incoming().playTimeSeconds >= existing().playTimeSeconds;
+    }
+
     function isValidUserProgress(data) {
       return data.keys().hasAll(['userId', 'name', 'avatar', 'appState', 'inventory', 'completedNpcs', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'name', 'avatar', 'appState', 'inventory', 'completedNpcs', 'createdAt', 'updatedAt', 'hasSeenTutorial', 'selectedEquipment', 'playTimeSeconds']) &&
              data.userId == request.auth.uid &&
-             data.name is string && data.name.size() > 0 && data.name.size() <= 15 &&
-             data.avatar is string && data.avatar.size() <= 1048576 &&
-             data.appState is string && data.appState.size() <= 20 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 15 &&
+             isSafeAvatar(data.avatar, 1048576) &&
+             isValidAppState(data.appState) &&
              data.inventory is list && data.inventory.size() <= 20 &&
              data.completedNpcs is list && data.completedNpcs.size() <= 20 &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp &&
              (!data.keys().hasAny(['hasSeenTutorial']) || data.hasSeenTutorial is bool) &&
-             (!data.keys().hasAny(['selectedEquipment']) || data.selectedEquipment is number || data.selectedEquipment is string || data.selectedEquipment == null) &&
-             (!data.keys().hasAny(['playTimeSeconds']) || data.playTimeSeconds is number);
+             isValidSelectedEquipment(data) &&
+             isValidPlayTime(data);
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['userId', 'name', 'avatar', 'completedCount', 'inventoryCount', 'playTimeSeconds', 'hasFinished', 'updatedAt']) &&
+             data.keys().hasOnly(['userId', 'name', 'avatar', 'completedCount', 'inventoryCount', 'playTimeSeconds', 'hasFinished', 'updatedAt']) &&
+             data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 15 &&
+             isSafeAvatar(data.avatar, 131072) &&
+             data.completedCount is number && data.completedCount >= 0 && data.completedCount <= 20 &&
+             data.inventoryCount is number && data.inventoryCount >= 0 && data.inventoryCount <= 20 &&
+             data.playTimeSeconds is number && data.playTimeSeconds >= 0 && data.playTimeSeconds <= 864000 &&
+             data.hasFinished is bool &&
+             data.updatedAt is timestamp;
+    }
+
+    function matchesUserDoc(userId, data) {
+      let userPath = /databases/$(database)/documents/users/$(userId);
+      return exists(userPath) &&
+             data.name == get(userPath).data.name &&
+             data.completedCount <= get(userPath).data.completedNpcs.size() &&
+             data.inventoryCount <= get(userPath).data.inventory.size() &&
+             data.hasFinished == ('Surya Majapahit' in get(userPath).data.inventory) &&
+             (!('playTimeSeconds' in get(userPath).data) || data.playTimeSeconds == get(userPath).data.playTimeSeconds);
     }
 
     match /users/{userId} {
-      allow read: if request.auth != null; // relax email_verified for reads so testing is easier if email isn't verified in dev
-      allow create: if request.auth != null &&
+      allow get: if isVerifiedUser() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if false;
+      allow create: if isVerifiedUser() &&
                     isValidId(userId) &&
                     request.auth.uid == userId &&
                     isValidUserProgress(incoming()) &&
                     incoming().createdAt == request.time &&
                     incoming().updatedAt == request.time;
-      allow update: if request.auth != null &&
+      allow update: if isVerifiedUser() &&
                     isValidId(userId) &&
                     request.auth.uid == userId &&
                     isValidUserProgress(incoming()) &&
                     incoming().userId == existing().userId &&
                     incoming().createdAt == existing().createdAt &&
                     incoming().updatedAt == request.time &&
+                    isMonotonicPlayTime() &&
                     (
                       incoming().diff(existing()).affectedKeys().hasOnly(['appState', 'inventory', 'completedNpcs', 'updatedAt', 'hasSeenTutorial', 'selectedEquipment', 'playTimeSeconds']) ||
                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar', 'updatedAt']) ||
                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar', 'appState', 'inventory', 'completedNpcs', 'updatedAt', 'hasSeenTutorial', 'selectedEquipment', 'playTimeSeconds'])
                     );
+    }
+
+    match /leaderboard/{userId} {
+      // Public read (Opsi A): guests without login can inspect leaderboard rankings (contains no PII)
+      allow get: if isValidId(userId);
+      allow list: if request.query.limit <= 50;
+      allow create: if isVerifiedUser() &&
+                    isValidId(userId) &&
+                    request.auth.uid == userId &&
+                    isValidLeaderboardEntry(incoming()) &&
+                    incoming().updatedAt == request.time &&
+                    matchesUserDoc(userId, incoming());
+      allow update: if isVerifiedUser() &&
+                    isValidId(userId) &&
+                    request.auth.uid == userId &&
+                    isValidLeaderboardEntry(incoming()) &&
+                    incoming().userId == existing().userId &&
+                    incoming().updatedAt == request.time &&
+                    incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar', 'completedCount', 'inventoryCount', 'playTimeSeconds', 'hasFinished', 'updatedAt']) &&
+                    matchesUserDoc(userId, incoming());
     }
   }
 }

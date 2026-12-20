@@ -3,179 +3,59 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import kaboom from "kaboom";
 import { playSound } from "./lib/audio";
-import { io, Socket } from "socket.io-client";
+import {
+  ALLOWED_AVATAR_MIME_TYPES,
+  MAX_AVATAR_FILE_BYTES,
+  isSafeAvatarUrl,
+  sanitizeAvatarUrl,
+  sanitizePlayerName,
+} from "./lib/safeUrl";
 import LegalModal from "./components/LegalModal";
 import LeaderboardModal from "./components/LeaderboardModal";
+import EmoteBar from "./components/EmoteBar";
+import MapModal from "./components/MapModal";
+import FishingGame from "./components/minigames/FishingGame";
+import MangroveGame from "./components/minigames/MangroveGame";
+import SakaTatalGame from "./components/minigames/SakaTatalGame";
+import PerahuSailingGame from "./components/minigames/PerahuSailingGame";
+import HarborModal from "./components/HarborModal";
+import VictoryScreen from "./components/VictoryScreen";
+import PauseModal from "./components/PauseModal";
+import {
+  AvatarConfirmModal,
+  FullInventoryModal,
+  LoreModal,
+  QuestLogModal,
+  TutorialModal,
+} from "./components/OverlayModals";
+import demakHeroBackdrop from "./assets/images/demak_hero_backdrop_1797724679646.jpg";
+import { useMultiplayer, type RemotePlayer } from "./hooks/useMultiplayer";
+import {
+  AppScreenState,
+  DERMAGA_BINTORO_POS,
+  EMOTES,
+  EMOTE_BY_ID,
+  HarborDestination,
+  INVENTORY_DETAILS,
+  KAKEK_RAWA_POS,
+  MANGROVE_BONUS_SPOTS,
+  MANGROVE_INITIAL_SPOTS,
+  NPC_QUIZ,
+  PETA_DEMAK,
+  PETA_GATE,
+  REGION_ENEMIES,
+  REGION_MAPS,
+  REQUIRED_MOSQUE_MATERIALS,
+  RegionId,
+  TILE_SIZE,
+  buildQuests,
+  getPlayerLevelColor,
+  getPlayerLevelText,
+} from "./data/gameData";
 
-const Clock = () => {
-    const [currentTime, setCurrentTime] = useState<string>("");
-    useEffect(() => {
-        const updateTime = () => setCurrentTime(new Date().toLocaleTimeString([], { hour12: false }));
-        updateTime();
-        const timer = setInterval(updateTime, 1000);
-        return () => clearInterval(timer);
-    }, []);
-    return <span className="font-bold text-[#ffb77d]">{currentTime || "--:--:--"}</span>;
-};
-
-type QuizQuestion = {
-  q: string;
-  choices: string[];
-  correctIdx: number;
-  wrongReply: string;
-};
-
-type MultiQuestionDialog = {
-  name: string;
-  itemReward: string;
-  completedText: string;
-  questions: QuizQuestion[];
-  extraDialogue?: { label: string; text: string };
-};
-
-const NPC_QUIZ: Record<string, MultiQuestionDialog> = {
-  mancing: {
-    name: "Area Memancing",
-    itemReward: "Ikan Bintoro",
-    completedText: "Area memancing yang tenang.",
-    questions: []
-  },
-  kijaga: {
-    name: "Ki Jaga",
-    itemReward: "Izin Masuk", 
-    completedText: "Terima kasih telah membuktikan wawasanmu. Gerbang keraton terbuka untukmu, silahkan masuk ke Kadipaten Bintoro.",
-    questions: [
-      { q: "Berhenti! Sebutkan maksud kedatanganmu!", choices: ["Ingin Menjelajah", "Buat Rusuh"], correctIdx: 0, wrongReply: "Pergi kau pengacau!" },
-      { q: "Buktikan wawasanmu. Siapakah pendiri Kesultanan Demak?", choices: ["Hayam Wuruk", "Raden Patah", "Gajah Mada"], correctIdx: 1, wrongReply: "Salah!" },
-      { q: "Demak sebelumnya adalah bawahan dari kerajaan apa?", choices: ["Sunda", "Sriwijaya", "Majapahit"], correctIdx: 2, wrongReply: "Kurang membaca sejarah kau!" },
-      { q: "Siapakah Walisongo yang merancang Masjid Agung Demak?", choices: ["Sunan Kalijaga", "Sunan Amangkurat", "P. Diponegoro"], correctIdx: 0, wrongReply: "Ngawur!" },
-      { q: "Gelar Raden Patah adalah...", choices: ["Senapati Jimbun", "Raja Mataram", "Sultan Agung"], correctIdx: 0, wrongReply: "Salah nama gelar!" }
-    ]
-  },
-  dalang: {
-    name: "Sang Dalang",
-    itemReward: "Kayu Jati",
-    completedText: "Terima kasih telah menjawab kuisku. Aku sudah menyerahkan Kayu Jati padamu.",
-    questions: [
-      { q: "Kesenian apa yang diciptakan Sunan Kalijaga menggunakan kulit kerbau?", choices: ["Wayang Golek", "Wayang Kulit", "Ketoprak"], correctIdx: 1, wrongReply: "Kurang tepat, anak muda." },
-      { q: "Tembang macapat dakwah Sunan Kalijaga adalah...", choices: ["Lir-ilir", "Gundul Pacul", "Pangkur"], correctIdx: 0, wrongReply: "Bukan itu." },
-      { q: "Lakon wayang yang bernuansa Islam tentang syahadat disebut?", choices: ["Mahabharata", "Jamus Kalimasada", "Ramayana"], correctIdx: 1, wrongReply: "Salah." },
-      { q: "Alat musik pukul yang digunakan sebagai media dakwah?", choices: ["Gamelan", "Angklung", "Sasando"], correctIdx: 0, wrongReply: "Belum benar." },
-      { q: "Tujuan penciptaan wayang kulit adalah...", choices: ["Hiburan semata", "Media dakwah damai", "Alat pertempuran"], correctIdx: 1, wrongReply: "Tentu bukan!" }
-    ]
-  },
-  prajurit: {
-    name: "Veteran Malaka",
-    itemReward: "Batu Karang",
-    completedText: "Terima kasih! Kau pahlawan berwawasan luas! Batu Karang Fondasi sudah diserahkan.",
-    extraDialogue: {
-      label: "Bagaimana situasi perang?",
-      text: "Kami masih terus bersiaga mengatasi armada Portugis di Malaka. Walau Pangeran Sabrang Lor telah tiada, semangat laut Kesultanan Demak tak akan surut dari sanubari kami!"
-    },
-    questions: [
-      { q: "Siapakah julukan panglima kami yang sakti?", choices: ["Pangeran Sabrang Lor", "Ayam Jantan Timur", "Raja Mataram"], correctIdx: 0, wrongReply: "Lupa kau?" },
-      { q: "Markas Portugis manakah yang kami serang?", choices: ["Batavia", "Malaka", "Makassar"], correctIdx: 1, wrongReply: "Bukan di situ!" },
-      { q: "Siapa nama asli Pangeran Sabrang Lor?", choices: ["Pati Unus", "Trenggana", "Raden Patah"], correctIdx: 0, wrongReply: "Salah nama!" },
-      { q: "Senjata tradisional prajurit Jawa?", choices: ["Tombak", "Keris", "Panah"], correctIdx: 1, wrongReply: "Kurang tepat." },
-      { q: "Armada laut Demak dikenal kuat. Jenis kapal besar kita adalah?", choices: ["Pinisi", "Jung Jawa", "Galleon"], correctIdx: 1, wrongReply: "Bukan kapal bule!" }
-    ]
-  },
-  syahbandar: {
-    name: "Syahbandar",
-    itemReward: "Dana Emas",
-    completedText: "Terima kasih banyak. Perdagangan lancar! Dana Emas sudah kuberikan untuk modal.",
-    questions: [
-      { q: "Komoditas utama apa yang diperdagangkan pelabuhan kita?", choices: ["Gading", "Beras & Rempah", "Emas Hitam"], correctIdx: 1, wrongReply: "Bukan itu!" },
-      { q: "Pejabat pengatur lalu lintas pelabuhan disebut?", choices: ["Patih", "Adipati", "Syahbandar"], correctIdx: 2, wrongReply: "Salah pangkat!" },
-      { q: "Dari mana asal pala dan cengkeh yang sangat mahal?", choices: ["Maluku", "Sumatera", "Sunda"], correctIdx: 0, wrongReply: "Salah pulau!" },
-      { q: "Mata uang logam Tiongkok yang dipakai transaksi?", choices: ["Dirham", "Kepeng/Bodon", "Real"], correctIdx: 1, wrongReply: "Itu mata uang asing lain." },
-      { q: "Pelabuhan terpenting milik Demak saat itu?", choices: ["Jepara", "Batavia", "Banten"], correctIdx: 0, wrongReply: "Salah letak!" }
-    ]
-  },
-  arsitek: {
-    name: "Arsitek Masjid",
-    itemReward: "Saka Tatal",
-    completedText: "Terima kasih. Luar biasa! Inilah Saka Tatal terakhir kita.",
-    questions: [
-      { q: "Dikenal sebagai apakah tiang dari dahan sisa/kepingan kayu?", choices: ["Saka Guru", "Saka Tatal", "Mustaka"], correctIdx: 1, wrongReply: "Masa tidak tahu?" },
-      { q: "Berapa jumlah Saka Guru di Masjid Agung Demak?", choices: ["2", "4", "8"], correctIdx: 1, wrongReply: "Salah hitung!" },
-      { q: "Atap Masjid Demak melambangkan?", choices: ["Iman, Islam, Ihsan", "Langit, Bumi, Neraka", "Tiga Dewa"], correctIdx: 0, wrongReply: "Filosofimu salah!" },
-      { q: "Siapa wali yang menyusun kepingan kayu menjadi Saka Tatal?", choices: ["Sunan Kudus", "Sunan Kalijaga", "Sunan Muria"], correctIdx: 1, wrongReply: "Bukan dia arsiteknya!" },
-      { q: "Pintu utama masjid berukir disebut apa?", choices: ["Lawang Sewu", "Lawang Bledeg", "Gapura"], correctIdx: 1, wrongReply: "Salah nama pintu!" }
-    ]
-  },
-  kangchill: {
-    name: "Kang Chill",
-    itemReward: "Es Teh Manis",
-    completedText: "Pinggir sungai emang paling bener buat nurunin cortisol bang. Udah, tenang aja.",
-    extraDialogue: {
-      label: "Mode Low Cortisol",
-      text: "TOGGLE_CORTISOL"
-    },
-    questions: [] // No questions, instant complete
-  },
-  kakek_rawa: {
-    name: "Kakek Rawa",
-    itemReward: "Gelang Akar",
-    completedText: "Terima kasih anak muda. Lahan basah ini dan gelang akar di tanganmu akan menjadi saksi bahwa kita tidak hanya membangun mahakarya dari batu, tapi juga merawat alam yang menopangnya.",
-    questions: [
-      { q: "Sstt.. Anak Muda! Rawa-rawa ini dulunya laut terbuka. Masjid yang megah tak akan bertahan jika tanahnya tergerus. Bantu kakek menanam bibit bakau ini demi masa depan pesisir kita.", choices: ["Tanam bibit bakau bersama kakek.", "Maaf kek, saya sibuk..."], correctIdx: 0, wrongReply: "Lahan pesisir akan terus tergerus air laut jika tidak ditanami anak muda..." }
-    ]
-  }
-};
-
-const INVENTORY_DETAILS: Record<string, { icon: string, name: string, desc: string }> = {
-    "Kayu Jati": { icon: "🪵", name: "Jati", desc: "Kayu jati pilihan yang ditebang dari hutan keramat Hutan Donoloyo. Seratnya padat dan kuat, diwajibkan sebagai soko guru (tiang penyangga utama) yang melambangkan kekokohan prinsip umat dalam membangun perdaban." },
-    "Batu Karang": { icon: "🪨", name: "Batu", desc: "Batu karang keras yang diambil dekat tebing laut pesisir utara, disumbangkan oleh Veteran Malaka. Menjadi lambang benteng maritim pertahanan maritim Kesultanan Demak yang tak tertembus." },
-    "Dana Emas": { icon: "🪙", name: "Emas", desc: "Sumbangan pembangunan berupa koin emas dari para saudagar yang melintasi jalur pelabuhan Demak. Melambangkan kemakmuran dan sentralnya posisi ekonomi pesisir Bintoro." },
-    "Saka Tatal": { icon: "🏛️", name: "Saka", desc: "Tiang masjid legendaris yang disusun dari serpihan tatal yang diikat berkat kesaktian Sunan Kalijaga. Melambangkan persatuan masyarakat nusantara yang majemuk dalam ikatan nilai Islam." },
-    "Izin Masuk": { icon: "📜", name: "Izin", desc: "Surat jalan berstempel Kesultanan yang memberimu akses untuk turut berkontribusi di lingkungan dalam Kadipaten Bintoro. Tanda niat baikmu telah direstui sesepuh kota." },
-    "Surya Majapahit": { icon: "🌟", name: "Surya", desc: "Lambang kehormatan keraton bercorak matahari kembar. Merupakan simbol transisi historis perihal bagaimana Kesultanan Demak mewarisi dan melanjutkan tampuk kebesaran Kerajaan Majapahit." },
-    "Es Teh Manis": { icon: "🍹", name: "Es Teh", desc: "Minuman penyegar jiwa yang diseduh dari teh pilihan dan gula pelabuhan. Terbukti ampuh meredakan dahaga serta menurunkan kadar cortisol akibat ketegangan peperangan." },
-    "Ikan Bintoro": { icon: "🐟", name: "Ikan", desc: "Tangkapan segar dari aliran sungai Bintoro yang membelah kota. Ikan air tawar penyangga gizi masyarakat dan simbol harmoni alam warga daerah pesisir sungai Demak." },
-    "Gelang Akar": { icon: "🎋", name: "Gelang", desc: "Anyaman sederhana dari akar mangrove pesisir Morodamak. Merupakan pertanda kepedulian alam menjaga kelestarian sabuk hijau hutan bakau yang melindungi kota dari abrasi pesisir." }
-};
-
-const LORE_ENTRIES: Record<string, { title: string, unlockContent: string, lockedContent: string, unlockNpcId: string, source: string }> = {
-    kijaga: {
-        title: "Wali Songo & Sunan Kalijaga",
-        unlockContent: "Sunan Kalijaga adalah salah satu Wali Songo yang berdakwah dengan memadukan ajaran Islam dan budaya lokal Jawa. Beliau dikenal menggunakan pendekatan kesenian, menciptakan karya luar biasa seperti Saka Tatal di Masjid Agung Demak, dan pertunjukan Wayang Kulit berlatar kisah Islami.",
-        lockedContent: "Informasi mengenai tokoh ulama besar yang menyebarkan pengaruh Islam di Demak masih misterius. Bicaralah dengan Ki Jaga untuk memahaminya.",
-        unlockNpcId: "kijaga",
-        source: "Babad Tanah Jawi; Buku 'Wali Songo: Rekonstruksi Sejarah yang Disingkirkan' oleh Agus Sunyoto."
-    },
-    prajurit: {
-        title: "Perjuangan Bintoro di Malaka",
-        unlockContent: "Kesultanan Demak bukan sekadar pusat agama, tapi juga kerajaan maritim yang tangguh. Pati Unus (Pangeran Sabrang Lor) pernah memimpin armada besar Demak untuk menyerang pertahanan Portugis di Malaka, demi melindungi jalur perdagangan rempah-rempah Nusantara.",
-        lockedContent: "Masa lalu pertempuran pesisir Demak melawan penjajah belum terungkap. Tanyakan pada Veteran yang berada di perkemahan.",
-        unlockNpcId: "prajurit",
-        source: "Suma Oriental karya Tomé Pires; Catatan Sejarah Kerajaan Islam di Jawa."
-    },
-    arsitek: {
-        title: "Masjid Agung Demak",
-        unlockContent: "Masjid Agung Demak merupakan salah satu masjid tertua di Indonesia, dibangun oleh Raden Patah bersama Wali Songo. Desain atap meTajuk berbentuk limas menjadi ciri khas perpaduan gaya arsitektur tradisional Nusantara dengan nilai-nilai Islami.",
-        lockedContent: "Blueprint mengenai bangunan suci di pusat Kadipaten Bintoro belum ditemukan. Bantu Arsitek Masjid untuk memahaminya.",
-        unlockNpcId: "arsitek",
-        source: "'Sejarah Kebudayaan Islam Nusantara' - Kemenag RI; Babad Demak."
-    },
-    dalang: {
-        title: "Wayang Sebagai Media Dakwah",
-        unlockContent: "Wali Songo tidak menghapuskan tradisi, melainkan menyempurnakannya. Wayang Kulit, yang sebelumnya menceritakan epik Hindu, dimodifikasi bentuknya untuk menyesuaikan dengan akidah, sembari menyisipkan pesan-pesan tasawuf dan moral Islami (seperti Jamus Kalimasada menjadi Kalimat Syahadat).",
-        lockedContent: "Kesenian lokal menyimpan rahasia dakwah yang mendalam. Carilah Sang Dalang untuk membuka arsip sejarah ini.",
-        unlockNpcId: "dalang",
-        source: "'Wayang dan Dakwah Islam' dalam Jurnal Sejarah Nusantara."
-    },
-    syahbandar: {
-        title: "Jalur Sutra & Maritim Demak",
-        unlockContent: "Pelabuhan Demak adalah titik strategis di Jalur Rempah Nusantara. Berbagai saudagar dari Arab, Gujarat, dan Tiongkok berlabuh di sini. Syahbandar memegang peran penting mengatur bea cukai, menyalurkan upeti, serta menjaga keamanan pesisir.",
-        lockedContent: "Perdagangan internasional di pesisir utara Jawa masih tertutup kabut. Temui Syahbandar untuk membuka wawasan ini.",
-        unlockNpcId: "syahbandar",
-        source: "'Jaringan Perdagangan dan Pelayaran Nusantara' oleh A.B. Lapian."
-    }
-};
 
 const getAssetUrl = (name: string) => {
     const svgs: Record<string, string> = {
@@ -222,7 +102,9 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
   }
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error("ErrorBoundary caught an error", error, errorInfo);
+    if (import.meta.env.DEV) {
+      console.error("ErrorBoundary caught an error", error, errorInfo);
+    }
   }
 
   render() {
@@ -230,9 +112,15 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
       return (
         <div className="flex flex-col items-center justify-center h-screen bg-red-900 text-white p-8">
           <h1 className="text-3xl font-bold border-b-2 border-white pb-2 mb-4">Aplikasi Mengalami Kesalahan / Crash</h1>
-          <p className="text-lg mb-2 font-mono">{this.state.error?.toString()}</p>
+          <p className="text-lg mb-2 font-mono">
+            {import.meta.env.DEV
+              ? this.state.error?.toString()
+              : "Terjadi gangguan tak terduga pada aplikasi."}
+          </p>
           <p className="text-sm text-red-200">Silakan muat ulang halaman. Hubungi developer jika ini terus terjadi.</p>
-          <pre className="text-xs text-red-300 mt-4 overflow-auto max-w-full p-4 bg-black/30 rounded">{this.state.error?.stack}</pre>
+          {import.meta.env.DEV && (
+            <pre className="text-xs text-red-300 mt-4 overflow-auto max-w-full p-4 bg-black/30 rounded">{this.state.error?.stack}</pre>
+          )}
         </div>
       );
     }
@@ -241,49 +129,18 @@ class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundarySta
 }
 
 function AppInner() {
-  const [appState, setAppState] = useState<"loading" | "intro" | "setup" | "game" | "open_world" | "victory">("intro");
+  const [appState, setAppState] = useState<AppScreenState>("intro");
   const [transitionState, setTransitionState] = useState<"idle" | "fading_out" | "fading_in">("idle");
 
-  const getPlayerLevelText = (inv: string[], npcs: string[]) => {
-      if (inv.includes("Surya Majapahit")) return "Level 5: Penjaga Peradaban";
-      if (npcs.includes("arsitek")) return "Level 4: Utusan Arsitek";
-      if (npcs.includes("syahbandar")) return "Level 3: Kepercayaan Saudagar Kaya";
-      if (npcs.includes("dalang")) return "Level 2: Pencari Jejak";
-      if (npcs.includes("prajurit")) return "Level 1: Pengembara Bintoro";
-      if (npcs.includes("kijaga")) return "Level 0: Pendatang Asing";
-      return "Pendatang Baru";
-  };
-
-  const getPlayerLevelColor = (inv: string[], npcs: string[]) => {
-      if (inv.includes("Surya Majapahit")) return "text-yellow-400 drop-shadow-[0_0_5px_rgba(250,204,21,0.8)]";
-      if (npcs.includes("arsitek")) return "text-orange-400 drop-shadow-[0_0_5px_rgba(251,146,60,0.8)]";
-      if (npcs.includes("syahbandar")) return "text-blue-400 drop-shadow-[0_0_5px_rgba(96,165,250,0.8)]";
-      if (npcs.includes("dalang")) return "text-purple-400 drop-shadow-[0_0_5px_rgba(192,132,252,0.8)]";
-      if (npcs.includes("prajurit")) return "text-emerald-400 drop-shadow-[0_0_5px_rgba(52,211,153,0.8)]";
-      if (npcs.includes("kijaga")) return "text-slate-300 drop-shadow-[0_0_5px_rgba(203,213,225,0.8)]";
-      return "text-slate-500";
-  };
-
-  const changeAppState = (newState: typeof appState) => {
-      if (socketRef.current) {
-          socketRef.current.emit("join", {
-             name: playerName,
-             avatar: playerAvatar,
-             appState: newState,
-             inventory: inventoryRef.current,
-             completedNpcs: completedNpcsRef.current,
-             x: 0,
-             y: 0
-          });
-      }
+  const changeAppState = (newState: AppScreenState) => {
       setTransitionState("fading_out");
       setTimeout(() => {
           setAppState(newState);
           setTransitionState("fading_in");
           setTimeout(() => {
               setTransitionState("idle");
-          }, 600);
-      }, 600); // length of fade out
+          }, 500);
+      }, 400);
   };
 
   const [playerName, setPlayerName] = useState("");
@@ -329,36 +186,31 @@ function AppInner() {
   useEffect(() => { playTimeSecondsRef.current = playTimeSeconds; }, [playTimeSeconds]);
 
   useEffect(() => {
-    let timerId: any;
-    if (appState === "open_world") {
-       timerId = setInterval(() => {
+    let timerId: ReturnType<typeof setInterval>;
+    if (
+      appState === "game" ||
+      appState === "open_world" ||
+      appState === "jepara" ||
+      appState === "tuban"
+    ) {
+      timerId = setInterval(() => {
+        if (!isPausedRef.current) {
           setPlayTimeSeconds((prev) => prev + 1);
-       }, 1000);
+        }
+      }, 1000);
     }
     return () => clearInterval(timerId);
   }, [appState]);
 
-  const [volume, setVolume] = useState(100);
+  const [volume, setVolume] = useState<number>(() => playSound.getVolumePercent());
+  const [bgmEnabled, setBgmEnabled] = useState<boolean>(() => playSound.isBgmEnabled());
+  const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => playSound.isSfxEnabled());
 
   useEffect(() => {
     localStorage.setItem("bintoro_low_graphics", String(lowGraphics));
   }, [lowGraphics]);
   const [showQuestLog, setShowQuestLog] = useState(false);
   const [showFullInventory, setShowFullInventory] = useState(false);
-  const [networkPing, setNetworkPing] = useState(42);
-
-  useEffect(() => {
-     const interval = setInterval(() => {
-        setNetworkPing(prev => {
-            const fluctuation = Math.floor(Math.random() * 11) - 5; 
-            let newPing = prev + fluctuation;
-            if (newPing < 15) newPing = 15;
-            if (newPing > 120) newPing = 120;
-            return newPing;
-        });
-     }, 2000);
-     return () => clearInterval(interval);
-  }, []);
 
   // Brings an item to the front of the quick inventory slots
   const equipItemToQuickSlot = (itemName: string) => {
@@ -371,54 +223,24 @@ function AppInner() {
   const [showLore, setShowLore] = useState(false);
   const [showFishing, setShowFishing] = useState(false);
   const [showFishingTutorial, setShowFishingTutorial] = useState(false);
+  const [showMangrove, setShowMangrove] = useState(false);
+  const [showSakaTatal, setShowSakaTatal] = useState(false);
+  const [showHarbor, setShowHarbor] = useState(false);
+  const [sailingDestination, setSailingDestination] = useState<HarborDestination | null>(null);
+  const [playerHp, setPlayerHp] = useState(5);
+  const [dodgeReady, setDodgeReady] = useState(true);
+  const [bossStatus, setBossStatus] = useState<{ name: string; hp: number; maxHp: number } | null>(null);
+  const [respawnBanner, setRespawnBanner] = useState(false);
+  const [showLaksamanaBanner, setShowLaksamanaBanner] = useState(false);
   const [showQuestTracker, setShowQuestTracker] = useState(true);
-  const [fishingState, setFishingState] = useState<"idle" | "waiting" | "catching" | "success" | "fail">("idle");
-  const [fishProgress, setFishProgress] = useState(50);
-  const [fishHoldTime, setFishHoldTime] = useState(0); 
-  const [fishCooldown, setFishCooldown] = useState(false);
-
-  useEffect(() => {
-     let interval: any;
-     if (fishingState === "catching") {
-        interval = setInterval(() => {
-           setFishProgress(p => {
-              const newP = Math.max(0, p - 6);
-              if (newP <= 0) {
-                 playSound.click();
-                 setFishingState("fail");
-                 setFishHoldTime(0);
-                 setFishCooldown(true);
-                 setTimeout(() => setFishCooldown(false), 2000);
-                 return 0;
-              }
-              
-              setFishHoldTime(ht => {
-                  if (newP >= 90) { // Safe zone is 90 to 100
-                      const nextHt = ht + (newP >= 95 ? 2 : 1);
-                      if (nextHt >= 30) { // 30 ticks * 333ms = ~10 seconds
-                          playSound.victory();
-                          setFishingState("success");
-                          return 30;
-                      }
-                      return nextHt;
-                  } else {
-                      return Math.max(0, ht - 1);
-                  }
-              });
-
-              return newP;
-           });
-        }, 333);
-     }
-     return () => clearInterval(interval);
-  }, [fishingState]);
-  const [selectedMapNpc, setSelectedMapNpc] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [playerGridPos, setPlayerGridPos] = useState({x: 24, y: 26});
 
   const [showChat, setShowChat] = useState(false);
   const [completedDialogView, setCompletedDialogView] = useState<"options" | "whats_new" | "progress" | "extra">("options");
   const [isWasted, setIsWasted] = useState(false);
+  const [quizFeedback, setQuizFeedback] = useState<{ reply: string; timedOut: boolean } | null>(null);
+  const [quizWrongChoices, setQuizWrongChoices] = useState<number[]>([]);
   const [isNearNpc, setIsNearNpc] = useState(false);
 
   const [activeNpcId, setActiveNpcId] = useState("kijaga");
@@ -428,16 +250,6 @@ function AppInner() {
   const [selectedEquipment, setSelectedEquipment] = useState<string | null>(null);
   const [recentReward, setRecentReward] = useState<{ npcName: string, itemReward: string } | null>(null);
   const [completedNpcs, setCompletedNpcs] = useState<string[]>([]);
-
-  useEffect(() => {
-     if (socketRef.current) {
-         socketRef.current.emit("updateState", {
-             inventory: inventory,
-             completedNpcs: completedNpcs,
-             selectedEquipment: selectedEquipment
-         });
-     }
-  }, [inventory, completedNpcs, selectedEquipment]);
   const [showAvatarConfirm, setShowAvatarConfirm] = useState(false);
   const [showTutorial, setShowTutorial] = useState(false);
   const [showLegal, setShowLegal] = useState(false);
@@ -447,78 +259,22 @@ function AppInner() {
   const [timer, setTimer] = useState(30);
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
 
-  const TUTORIAL_STEPS = [
-    {
-       title: "Pergerakan",
-       desc: "Gunakan tombol virtual di layar (D-PAD/Joystick) atau tombol W, A, S, D pada keyboard untuk menggerakan karaktermu di dunia Bintoro.",
-       icon: "directions_run"
-    },
-    {
-       title: "Interaksi Objek",
-       desc: "Hampiri karakter (NPC) atau benda, lalu tekan tombol Aksi yang muncul di layar (atau Spacebar di keyboard) untuk berinteraksi dan mengikuti kuis.",
-       icon: "touch_app"
-    },
-    {
-       title: "Misi Utama",
-       desc: "Kamu sedang dalam misi mengumpulkan bahan untuk membangun Masjid Agung Demak. Buka menu Misi di kiri layar untuk memandu perjalananmu.",
-       icon: "explore"
-    },
-    {
-       title: "Inventori",
-       desc: "Setiap barang yang didapat akan masuk ke Inventori di bawah layar. Klik barang tersebut jika ingin memegangnya, atau klik tas di menu kiri untuk membaca detailnya.",
-       icon: "work"
-    },
-    {
-       title: "Siap Bertualang!",
-       desc: "Selesaikan misi sejarah yang seru ini, jawab tantangannya, dan jangan menyerah!",
-       icon: "celebration"
-    }
-  ];
+  const QUESTS = useMemo(
+    () => buildQuests(completedNpcs, appState, inventory),
+    [completedNpcs, appState, inventory]
+  );
 
-  const QUESTS = [
-    { 
-      id: "kijaga", 
-      title: "Minta Izin Masuk", 
-      desc: "Temui Ki Jaga di gerbang untuk mendapatkan Izin Masuk.", 
-      npc: "Ki Jaga", 
-      completed: completedNpcs.includes("kijaga") || appState === "open_world" || appState === "victory" 
-    },
-    { 
-      id: "dalang", 
-      title: "Material: Kayu Jati", 
-      desc: "Jawab kuis dari Sang Dalang untuk mendapatkan Kayu Jati Pilihan.", 
-      npc: "Sang Dalang", 
-      completed: completedNpcs.includes("dalang") 
-    },
-    { 
-      id: "prajurit", 
-      title: "Material: Batu Karang", 
-      desc: "Temui Veteran Malaka dan ceritakan sejarah lautan kita.", 
-      npc: "Veteran Malaka", 
-      completed: completedNpcs.includes("prajurit") 
-    },
-    { 
-      id: "syahbandar", 
-      title: "Material: Dana Emas", 
-      desc: "Temui Syahbandar di timur untuk mendapatkan Dana Emas.", 
-      npc: "Syahbandar", 
-      completed: completedNpcs.includes("syahbandar") 
-    },
-    { 
-      id: "arsitek", 
-      title: "Temui sang Arsitek", 
-      desc: "Bantu sang Arsitek membangun Masjid Agung Demak jika 4 bahan lengkap.", 
-      npc: "Arsitek Masjid", 
-      completed: completedNpcs.includes("arsitek") || appState === "victory" 
-    }
-  ];
-
+  const hasSuryaMajapahit = inventory.includes("Surya Majapahit");
+  const isCombatRegion = appState === "jepara" || appState === "tuban";
   const currentQuestTemp = QUESTS.find(q => !q.completed) || QUESTS[QUESTS.length - 1];
-  const isAllQuestsCompleted = inventory.includes("Surya Majapahit");
+  const isAllQuestsCompleted =
+    hasSuryaMajapahit &&
+    (completedNpcs.includes("laksamana_pesisir") ||
+      (inventory.includes("Ukir Kalinyamat") && inventory.includes("Kompas Tuban")));
   const currentQuest = isAllQuestsCompleted ? {
     id: "selesai",
-    title: "SELESAI",
-    desc: "Terimakasih telah membangun Masjid Agung Demak! Perjuanganmu kini telah tercatat dalam sejarah.",
+    title: "LAKSAMANA PESISIR",
+    desc: "Masjid Demak kokoh berdiri, dan jalur laut Jepara–Tuban kembali aman!",
     npc: "Semua",
     completed: true
   } : currentQuestTemp;
@@ -532,10 +288,66 @@ function AppInner() {
   }, [currentQuest.id, lastQuestId]);
 
   const moveState = useRef({ up: false, down: false, left: false, right: false });
-  
   const kRef = useRef<any>(null);
-  const socketRef = useRef<Socket | null>(null);
-  const remotePlayersRef = useRef<Record<string, any>>({});
+  const profileLoadedRef = useRef(false);
+  const isKaboomRunning =
+    appState === "game" ||
+    appState === "open_world" ||
+    appState === "jepara" ||
+    appState === "tuban";
+
+  const handleRemoteSpriteNeeded = useCallback((playerId: string, avatar: string) => {
+    if (kRef.current && isSafeAvatarUrl(avatar)) {
+      try {
+        kRef.current.loadSprite(`avatar_${playerId}`, avatar);
+      } catch (e) {}
+    }
+  }, []);
+
+  const handleRemoteLeft = useCallback((playerId: string) => {
+    if (kRef.current) {
+      try {
+        const players = kRef.current.get(`remote_${playerId}`);
+        players.forEach((p: any) => kRef.current.destroy(p));
+      } catch (e) {}
+    }
+  }, []);
+
+  const currentQuestIdRef = useRef(currentQuest.id);
+  useEffect(() => { currentQuestIdRef.current = currentQuest.id; }, [currentQuest.id]);
+
+  const {
+    remotePlayersRef,
+    activeEmotesRef,
+    connectionStatus,
+    pingMs,
+    onlineCount,
+    emoteCooldownActive,
+    emitMove,
+    sendEmote,
+  } = useMultiplayer({
+    enabled: isKaboomRunning && Boolean(playerAvatar),
+    playerName,
+    playerAvatar: playerAvatar || "",
+    appState,
+    inventory,
+    completedNpcs,
+    selectedEquipment,
+    onRemoteSpriteNeeded: handleRemoteSpriteNeeded,
+    onRemoteLeft: handleRemoteLeft,
+  });
+
+  const [mapPeers, setMapPeers] = useState<RemotePlayer[]>([]);
+  useEffect(() => {
+    if (!showMap) return;
+    const syncPeers = () => setMapPeers(Object.values(remotePlayersRef.current).map((p) => ({ ...p })));
+    syncPeers();
+    const interval = setInterval(syncPeers, 750);
+    return () => clearInterval(interval);
+  }, [showMap, remotePlayersRef]);
+
+  const emitMoveRef = useRef(emitMove);
+  useEffect(() => { emitMoveRef.current = emitMove; }, [emitMove]);
 
   // Refs for tracking states inside Kaboom block
   const isNearNpcRef = useRef(false);
@@ -546,6 +358,20 @@ function AppInner() {
   const showFullInventoryRef = useRef(false);
   const showLoreRef = useRef(false);
   const showFishingRef = useRef(false);
+  const showMangroveRef = useRef(false);
+  const showSakaTatalRef = useRef(false);
+  const showHarborRef = useRef(false);
+  const sailingDestinationRef = useRef<HarborDestination | null>(null);
+  const respawnBannerRef = useRef(false);
+  const playerHpRef = useRef(5);
+  const playerFacingRef = useRef<{ x: number; y: number }>({ x: 0, y: -1 });
+  const combatActionRef = useRef<{ slash: () => void; dodge: () => void }>({
+    slash: () => {},
+    dodge: () => {},
+  });
+  const showMapRef = useRef(false);
+  const showLeaderboardRef = useRef(false);
+  const showLegalRef = useRef(false);
   const showAchievementRef = useRef(false);
   const appStateRef = useRef(appState);
   const inventoryRef = useRef(inventory);
@@ -561,24 +387,38 @@ function AppInner() {
   useEffect(() => { showFullInventoryRef.current = showFullInventory; }, [showFullInventory]);
   useEffect(() => { showLoreRef.current = showLore; }, [showLore]);
   useEffect(() => { showFishingRef.current = showFishing; }, [showFishing]);
+  useEffect(() => { showMangroveRef.current = showMangrove; }, [showMangrove]);
+  useEffect(() => { showSakaTatalRef.current = showSakaTatal; }, [showSakaTatal]);
+  useEffect(() => { showHarborRef.current = showHarbor; }, [showHarbor]);
+  useEffect(() => { sailingDestinationRef.current = sailingDestination; }, [sailingDestination]);
+  useEffect(() => { respawnBannerRef.current = respawnBanner; }, [respawnBanner]);
+  useEffect(() => { playerHpRef.current = playerHp; }, [playerHp]);
+  useEffect(() => { showMapRef.current = showMap; }, [showMap]);
+  useEffect(() => { showLeaderboardRef.current = showLeaderboard; }, [showLeaderboard]);
+  useEffect(() => { showLegalRef.current = showLegal; }, [showLegal]);
   useEffect(() => { showAchievementRef.current = showAchievement; }, [showAchievement]);
   useEffect(() => { selectedEquipmentRef.current = selectedEquipment; }, [selectedEquipment]);
   useEffect(() => { completedNpcsRef.current = completedNpcs; }, [completedNpcs]);
-  useEffect(() => { 
-    appStateRef.current = appState; 
-    if (appState === "open_world") {
+  useEffect(() => {
+    appStateRef.current = appState;
+    if ((appState === "open_world" || appState === "jepara" || appState === "tuban") && bgmEnabled) {
         playSound.playBGM();
         playSound.playAmbient();
     } else {
         playSound.stopBGM();
         playSound.stopAmbient();
     }
-  }, [appState]);
+    if (appState !== "jepara" && appState !== "tuban") {
+      setBossStatus(null);
+      setPlayerHp(5);
+      setRespawnBanner(false);
+    }
+  }, [appState, bgmEnabled]);
   useEffect(() => { inventoryRef.current = inventory; }, [inventory]);
   
   const playerAvatarRef = useRef(playerAvatar);
   useEffect(() => {
-     if (kRef.current && playerAvatar && playerAvatarRef.current !== playerAvatar) {
+     if (kRef.current && playerAvatar && isSafeAvatarUrl(playerAvatar) && playerAvatarRef.current !== playerAvatar) {
          try {
              kRef.current.loadSprite("playerAsset", playerAvatar);
          } catch(e) {}
@@ -587,36 +427,77 @@ function AppInner() {
   }, [playerAvatar]);
 
   useEffect(() => {
+    playSound.setVolume(volume);
     if (kRef.current) {
       kRef.current.volume(volume / 100);
     }
   }, [volume]);
 
-  // Handle Timer for Quiz
   useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (showChat && !completedNpcs.includes(activeNpcId) && !isWasted) {
+    playSound.setBgmEnabled(bgmEnabled);
+  }, [bgmEnabled]);
+
+  useEffect(() => {
+    playSound.setSfxEnabled(sfxEnabled);
+  }, [sfxEnabled]);
+
+  // Handle calm reading Timer for Quiz (pauses while showing gentle feedback)
+  useEffect(() => {
+    let interval: ReturnType<typeof setInterval>;
+    if (showChat && !completedNpcs.includes(activeNpcId) && !isWasted && !quizFeedback) {
       interval = setInterval(() => {
-        setTimer(prev => {
+        setTimer((prev) => {
           if (prev <= 1) {
-             setIsWasted(true);
-             playSound.fail();
-             setShowChat(false);
-             setCurrentQuestionIndex(0);
-             return 0;
+            playSound.hint();
+            const reply =
+              NPC_QUIZ[activeNpcId]?.questions?.[currentQuestionIndex]?.wrongReply ||
+              "Tarik napas dulu, pengembara. Tidak perlu terburu-buru—kamu bisa mencoba menjawab lagi kapan saja.";
+            setQuizFeedback({ reply, timedOut: true });
+            return 0;
           }
           return prev - 1;
-        })
+        });
       }, 1000);
     }
     return () => clearInterval(interval);
-  }, [showChat, activeNpcId, completedNpcs, isWasted]);
+  }, [showChat, activeNpcId, completedNpcs, isWasted, quizFeedback, currentQuestionIndex]);
 
-  // Handle escape key
+  // Handle escape key and 1-5 quick emote shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (showQuestLogRef.current) {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        if (sailingDestinationRef.current) {
+          playSound.click();
+          setSailingDestination(null);
+        } else if (showHarborRef.current) {
+          playSound.click();
+          setShowHarbor(false);
+        } else if (showFishingRef.current) {
+          playSound.click();
+          setShowFishing(false);
+        } else if (showMangroveRef.current) {
+          playSound.click();
+          setShowMangrove(false);
+        } else if (showSakaTatalRef.current) {
+          playSound.click();
+          setShowSakaTatal(false);
+        } else if (showLeaderboardRef.current) {
+          playSound.click();
+          setShowLeaderboard(false);
+        } else if (showLegalRef.current) {
+          playSound.click();
+          setShowLegal(false);
+        } else if (showMapRef.current) {
+          playSound.click();
+          setShowMap(false);
+        } else if (showQuestLogRef.current) {
           playSound.click();
           setShowQuestLog(false);
         } else if (showFullInventoryRef.current) {
@@ -637,131 +518,416 @@ function AppInner() {
           setCurrentQuestionIndex(0);
           setCompletedDialogView("options");
         }
+        return;
+      }
+
+      const activeModalOpen =
+        showChatRef.current ||
+        showFishingRef.current ||
+        showMangroveRef.current ||
+        showSakaTatalRef.current ||
+        showHarborRef.current ||
+        Boolean(sailingDestinationRef.current) ||
+        showLeaderboardRef.current ||
+        showLegalRef.current ||
+        showMapRef.current ||
+        isPausedRef.current ||
+        isWastedRef.current ||
+        respawnBannerRef.current;
+
+      // Real-time Keris combat controls in Jepara & Tuban
+      if (
+        !isTyping &&
+        !activeModalOpen &&
+        (appStateRef.current === "jepara" || appStateRef.current === "tuban")
+      ) {
+        if (e.key === "j" || e.key === "J" || e.key === " ") {
+          e.preventDefault();
+          combatActionRef.current.slash();
+          return;
+        }
+        if (e.key === "k" || e.key === "K" || e.key === "Shift") {
+          e.preventDefault();
+          combatActionRef.current.dodge();
+          return;
+        }
+      }
+
+      // Quick emote shortcuts (1-5) while actively exploring
+      if (
+        !isTyping &&
+        (appStateRef.current === "game" ||
+          appStateRef.current === "open_world" ||
+          appStateRef.current === "jepara" ||
+          appStateRef.current === "tuban") &&
+        !activeModalOpen
+      ) {
+        const matched = EMOTES.find((em) => em.key === e.key);
+        if (matched) {
+          playSound.click();
+          sendEmote(matched.id);
+        }
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [sendEmote]);
 
-  // Handle Firebase Auth
+  // Handle Firebase Auth & Guest Mode (Opsi A: local-only progress without Firestore writes)
   const [authChecking, setAuthChecking] = useState(true);
   const [currentUser, setCurrentUser] = useState<any>(null);
+  const [isGuest, setIsGuest] = useState(false);
+  const isGuestRef = useRef(false);
+  useEffect(() => { isGuestRef.current = isGuest; }, [isGuest]);
+  const [authNotice, setAuthNotice] = useState<{ message: string; offerRedirect?: boolean } | null>(null);
+  const [avatarError, setAvatarError] = useState("");
+  const [isSubmittingSetup, setIsSubmittingSetup] = useState(false);
+  const isSubmittingSetupRef = useRef(false);
+  const syncQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const syncEpochRef = useRef(0);
 
-  // Sync play time to firebase periodically
+  // Sync play time & leaderboard entry to Firestore periodically across all active regions
   useEffect(() => {
-    let syncTimer: any;
-    if (appState === "open_world" && currentUser) {
-        syncTimer = setInterval(() => {
-            syncStateToFirebase({ playTimeSeconds: playTimeSecondsRef.current });
-        }, 30000); // Sync every 30 seconds
+    let syncTimer: ReturnType<typeof setInterval> | undefined;
+    const isActiveRegion =
+      appState === "open_world" || appState === "jepara" || appState === "tuban";
+    if (isActiveRegion && currentUser && !isGuest) {
+      syncTimer = setInterval(() => {
+        syncStateToFirebase({ playTimeSeconds: playTimeSecondsRef.current });
+      }, 30000);
     }
-    return () => clearInterval(syncTimer);
-  }, [appState, currentUser]);
+    return () => {
+      if (syncTimer) clearInterval(syncTimer);
+    };
+  }, [appState, currentUser, isGuest]);
 
   useEffect(() => {
-    import('./lib/firebase').then(({ auth, db }) => {
-      auth.onAuthStateChanged(async (user) => {
-        if (user) {
-          setCurrentUser(user);
-          const { doc, getDoc } = await import('firebase/firestore');
-          const docSnap = await getDoc(doc(db, "users", user.uid));
-          if (docSnap.exists()) {
-            const data = docSnap.data();
-            setPlayerName(data.name);
-            setPlayerAvatar(data.avatar);
-            setInventory(data.inventory || []);
-            setCompletedNpcs(data.completedNpcs || []);
-            setPlayTimeSeconds(data.playTimeSeconds || 0);
-            if (data.selectedEquipment !== undefined) {
-                 if (typeof data.selectedEquipment === 'number' && data.inventory) {
-                      setSelectedEquipment(data.inventory[data.selectedEquipment] || null);
-                 } else {
-                      setSelectedEquipment(data.selectedEquipment);
-                 }
+    let active = true;
+    let unsubscribe: (() => void) | undefined;
+
+    import("./lib/firebase")
+      .then(({ auth, db, syncLeaderboardEntry }) => {
+        if (!active) return;
+        unsubscribe = auth.onAuthStateChanged(async (user) => {
+          if (!active) return;
+          try {
+            if (user && !user.isAnonymous && user.emailVerified) {
+              setIsGuest(false);
+              isGuestRef.current = false;
+              setAuthNotice(null);
+              setCurrentUser(user);
+              const { doc, getDoc } = await import("firebase/firestore");
+              const docSnap = await getDoc(doc(db, "users", user.uid));
+              if (!active) return;
+              if (docSnap.exists()) {
+                const data = docSnap.data();
+                const allowedAppStates = new Set(["game", "open_world", "jepara", "tuban", "victory"]);
+                const rawName = typeof data.name === "string" ? data.name : "";
+                const loadedName = rawName.length >= 1 && rawName.length <= 15
+                  ? rawName
+                  : (rawName.trim().slice(0, 15) || "Pengembara");
+                const rawAvatar = typeof data.avatar === "string" ? data.avatar : "";
+                const loadedAvatar = sanitizeAvatarUrl(rawAvatar, 1048576);
+                const loadedInv = Array.isArray(data.inventory) ? data.inventory.slice(0, 20) : [];
+                const loadedCompleted = Array.isArray(data.completedNpcs) ? data.completedNpcs.slice(0, 20) : [];
+                const hasPlayTimeField = typeof data.playTimeSeconds === "number" && Number.isFinite(data.playTimeSeconds) && data.playTimeSeconds >= 0;
+                const loadedTime = hasPlayTimeField ? Math.min(864000, Math.floor(data.playTimeSeconds)) : 0;
+                const loadedAppState = typeof data.appState === "string" && allowedAppStates.has(data.appState)
+                  ? (data.appState as AppScreenState)
+                  : "game";
+                const rawEquip = data.selectedEquipment;
+                const invalidEquipString = typeof rawEquip === "string" && rawEquip.length > 40;
+                const invalidEquipNumber = typeof rawEquip === "number" && (rawEquip < 0 || rawEquip >= 20);
+                const safeLoadedEquip = invalidEquipString || invalidEquipNumber ? null : rawEquip;
+
+                // One-time silent migration if legacy doc contains invalid fields that would block future updates
+                const migrationUpdates: Record<string, unknown> = {};
+                if (rawAvatar !== "" && loadedAvatar === "") migrationUpdates.avatar = "";
+                if (loadedName !== rawName) migrationUpdates.name = loadedName;
+                if (loadedAppState !== data.appState) migrationUpdates.appState = loadedAppState;
+                if (invalidEquipString || invalidEquipNumber) migrationUpdates.selectedEquipment = null;
+                if (!hasPlayTimeField) migrationUpdates.playTimeSeconds = 0;
+
+                if (Object.keys(migrationUpdates).length > 0) {
+                  const { updateDoc, serverTimestamp } = await import("firebase/firestore");
+                  await updateDoc(doc(db, "users", user.uid), {
+                    ...migrationUpdates,
+                    updatedAt: serverTimestamp(),
+                  });
+                }
+
+                setPlayerName(loadedName);
+                setPlayerAvatar(loadedAvatar || null);
+                setInventory(loadedInv);
+                setCompletedNpcs(loadedCompleted);
+                setPlayTimeSeconds(loadedTime);
+                playTimeSecondsRef.current = loadedTime;
+                if (safeLoadedEquip !== undefined) {
+                  if (typeof safeLoadedEquip === "number" && Array.isArray(data.inventory)) {
+                    setSelectedEquipment(data.inventory[safeLoadedEquip] || null);
+                  } else {
+                    setSelectedEquipment(safeLoadedEquip);
+                  }
+                }
+                if (!data.hasSeenTutorial) {
+                  setShowTutorial(true);
+                }
+                // Backfill leaderboard projection only after /users/{uid} exists and any migration finished
+                await syncLeaderboardEntry({
+                  userId: user.uid,
+                  name: loadedName,
+                  avatar: loadedAvatar,
+                  completedNpcs: loadedCompleted,
+                  inventory: loadedInv,
+                  playTimeSeconds: loadedTime,
+                });
+                profileLoadedRef.current = true;
+                changeAppState(loadedAppState);
+              } else {
+                profileLoadedRef.current = true;
+                changeAppState("setup");
+              }
+            } else {
+              setCurrentUser(null);
+              if (user && (user.isAnonymous || !user.emailVerified)) {
+                setAuthNotice({
+                  message: "Akun Google harus memiliki email terverifikasi untuk menyimpan progres ke cloud. Anda tetap bisa bermain sebagai Tamu.",
+                });
+              }
+              if (!isGuestRef.current) {
+                profileLoadedRef.current = false;
+                changeAppState("intro");
+              }
             }
-            if (!data.hasSeenTutorial) {
-                setShowTutorial(true);
+          } catch (err) {
+            if (import.meta.env.DEV) {
+              console.warn("Auth/profile init error:", err instanceof Error ? err.message : String(err));
             }
-            changeAppState(data.appState || "game");
-          } else {
-            changeAppState("setup");
+            if (!isGuestRef.current) {
+              setAuthNotice({
+                message: "Gagal memuat profil cloud. Periksa koneksi Anda atau coba Main sebagai Tamu.",
+              });
+              changeAppState("intro");
+            }
+          } finally {
+            if (active) setAuthChecking(false);
           }
-        } else {
-          setCurrentUser(null);
-          changeAppState("intro");
-        }
-        setAuthChecking(false);
+        });
+      })
+      .catch(() => {
+        if (active) setAuthChecking(false);
       });
-    });
+
+    return () => {
+      active = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const handleAuth = async () => {
     playSound.click();
-    const { signInWithGoogle, signInWithGoogleRedirect } = await import('./lib/firebase');
+    setAuthNotice(null);
+    const { signInWithGoogle } = await import("./lib/firebase");
     try {
       await signInWithGoogle();
     } catch (e: any) {
-      console.error("Login detail:", e);
-      if (e?.code === 'auth/unauthorized-domain') {
-          setAuthChecking(false);
-          alert("Domain ini belum diizinkan di Firebase. Buka console.firebase.google.com -> Authentication -> Settings -> Authorized Domains -> Tambahkan domain ini ke daftar.");
-      } else if (e?.code === 'auth/popup-closed-by-user' || e?.message?.includes('popup')) {
-          setAuthChecking(false);
-          const wantRedirect = window.confirm("Popup login diblokir. Apakah Anda ingin mencoba menggunakan metode Redirect?");
-          if (wantRedirect) {
-              await signInWithGoogleRedirect();
-          } else {
-             const wantNewTab = window.confirm("Silakan klik ikon 'Open in new tab' (↗️) di pojok kanan atas layar preview untuk login di tab baru.");
-             if (wantNewTab) {
-                 window.open(window.location.href, '_blank');
-             }
-          }
+      setAuthChecking(false);
+      const code = String(e?.code || "");
+      const msg = String(e?.message || "");
+      if (code === "auth/unauthorized-domain") {
+        setAuthNotice({
+          message: "Domain ini belum diizinkan di Firebase Authorized Domains. Anda bisa menambahkan domain tersebut di Firebase Console atau bermain sebagai Tamu.",
+        });
+      } else if (code === "auth/popup-closed-by-user" || code === "auth/popup-blocked" || msg.includes("popup")) {
+        setAuthNotice({
+          message: "Popup login ditutup atau diblokir browser. Coba metode Redirect atau buka preview di tab baru.",
+          offerRedirect: true,
+        });
       } else {
-          alert("Error login: " + (e?.message || String(e)));
+        setAuthNotice({
+          message: "Login Google belum berhasil. Silakan coba lagi atau Main sebagai Tamu.",
+        });
       }
     }
   };
 
-  const syncStateToFirebase = async (updates: any) => {
-    if (!currentUser) return;
-    const { db, handleFirestoreError, OperationType } = await import('./lib/firebase');
-    const { doc, updateDoc, serverTimestamp } = await import('firebase/firestore');
+  const handleAuthRedirect = async () => {
+    playSound.click();
+    setAuthNotice(null);
     try {
-      await updateDoc(doc(db, "users", currentUser.uid), {
-        ...updates,
-        updatedAt: serverTimestamp()
+      const { signInWithGoogleRedirect } = await import("./lib/firebase");
+      await signInWithGoogleRedirect();
+    } catch {
+      setAuthNotice({
+        message: "Login Redirect tidak tersedia di tampilan iframe ini. Silakan buka di tab baru atau Main sebagai Tamu.",
       });
-    } catch (e) {
-      handleFirestoreError(e, OperationType.UPDATE, "users/" + currentUser.uid);
     }
   };
 
-  useEffect(() => {
-    if (currentUser && appState !== "intro" && appState !== "setup") {
-        syncStateToFirebase({
-            name: playerName,
-            avatar: playerAvatar,
-            inventory: inventory,
-            completedNpcs: completedNpcs,
-            appState: appState,
-            selectedEquipment: selectedEquipment
-        });
+  const handlePlayAsGuest = () => {
+    playSound.click();
+    setAuthNotice(null);
+    setAvatarError("");
+    setPlayerNameError("");
+    setCurrentUser(null);
+    setIsGuest(true);
+    isGuestRef.current = true;
+    setPlayerName("");
+    setPlayerAvatar(null);
+    setInventory([]);
+    setCompletedNpcs([]);
+    setSelectedEquipment(null);
+    setPlayTimeSeconds(0);
+    setPlayerHp(5);
+    playerHpRef.current = 5;
+    setBossStatus(null);
+    setShowTutorial(false);
+    profileLoadedRef.current = true;
+    changeAppState("setup");
+  };
+
+  const handleLogout = async () => {
+    playSound.click();
+    syncEpochRef.current += 1;
+    syncQueueRef.current = Promise.resolve();
+    try {
+      if (currentUser && !isGuestRef.current) {
+        const { signOutUser } = await import("./lib/firebase");
+        await signOutUser();
+      }
+    } catch (err) {
+      if (import.meta.env.DEV) {
+        console.warn("Sign out warning:", err instanceof Error ? err.message : String(err));
+      }
     }
-  }, [inventory, completedNpcs, appState, playerAvatar, playerName, selectedEquipment]);
+    setCurrentUser(null);
+    setIsGuest(false);
+    isGuestRef.current = false;
+    profileLoadedRef.current = false;
+    setPlayerName("");
+    setPlayerAvatar(null);
+    setInventory([]);
+    setCompletedNpcs([]);
+    setSelectedEquipment(null);
+    setPlayTimeSeconds(0);
+    playTimeSecondsRef.current = 0;
+    setPlayerHp(5);
+    playerHpRef.current = 5;
+    setBossStatus(null);
+    setRespawnBanner(false);
+    setShowChat(false);
+    setIsPaused(false);
+    setShowTutorial(false);
+    setShowHarbor(false);
+    setSailingDestination(null);
+    setShowMap(false);
+    setShowLeaderboard(false);
+    setShowLore(false);
+    setShowQuestLog(false);
+    setShowFullInventory(false);
+    setAuthNotice(null);
+    changeAppState("intro");
+  };
+
+  const syncStateToFirebase = (updates: Record<string, unknown>): Promise<void> => {
+    if (isGuestRef.current || !currentUser || currentUser.isAnonymous || !currentUser.emailVerified) {
+      return Promise.resolve();
+    }
+    const uid = currentUser.uid;
+    const epoch = syncEpochRef.current;
+    const fallbackName = playerName;
+    const fallbackAvatar = playerAvatar ?? "";
+
+    // Serialize all Firestore writes (users update + leaderboard sync) to eliminate rapid-update race conditions
+    const run = async () => {
+      if (epoch !== syncEpochRef.current || isGuestRef.current) return;
+      const { db, syncLeaderboardEntry } = await import("./lib/firebase");
+      const { doc, updateDoc, serverTimestamp } = await import("firebase/firestore");
+      if (epoch !== syncEpochRef.current || isGuestRef.current) return;
+
+      const nextName = typeof updates.name === "string" ? updates.name : fallbackName;
+      const nextAvatar = typeof updates.avatar === "string"
+        ? sanitizeAvatarUrl(updates.avatar, 1048576)
+        : sanitizeAvatarUrl(fallbackAvatar, 1048576);
+      const nextCompleted = Array.isArray(updates.completedNpcs)
+        ? (updates.completedNpcs as string[])
+        : completedNpcsRef.current;
+      const nextInventory = Array.isArray(updates.inventory)
+        ? (updates.inventory as string[])
+        : inventoryRef.current;
+      const nextPlayTime =
+        typeof updates.playTimeSeconds === "number"
+          ? Math.max(playTimeSecondsRef.current, Math.floor(updates.playTimeSeconds))
+          : Math.floor(playTimeSecondsRef.current);
+      playTimeSecondsRef.current = nextPlayTime;
+
+      try {
+        // Strictly await /users/{uid} write (including matching playTimeSeconds) BEFORE /leaderboard/{uid} sync
+        await updateDoc(doc(db, "users", uid), {
+          ...updates,
+          ...(updates.avatar !== undefined ? { avatar: nextAvatar } : {}),
+          playTimeSeconds: nextPlayTime,
+          updatedAt: serverTimestamp(),
+        });
+        if (epoch !== syncEpochRef.current || isGuestRef.current) return;
+        await syncLeaderboardEntry({
+          userId: uid,
+          name: nextName,
+          avatar: nextAvatar,
+          completedNpcs: nextCompleted,
+          inventory: nextInventory,
+          playTimeSeconds: nextPlayTime,
+        });
+      } catch (e) {
+        if (import.meta.env.DEV) {
+          console.warn("Firestore sync failed:", e instanceof Error ? e.message : String(e));
+        }
+      }
+    };
+
+    const next = syncQueueRef.current.then(run, run);
+    syncQueueRef.current = next;
+    return next;
+  };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setAvatarError("");
+
+    if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type)) {
+      setAvatarError("Format gambar harus PNG, JPG, atau WEBP.");
+      e.target.value = "";
+      return;
+    }
+    if (file.size > MAX_AVATAR_FILE_BYTES) {
+      setAvatarError("Ukuran file gambar maksimal 2 MB.");
+      e.target.value = "";
+      return;
+    }
+
     const reader = new FileReader();
+    reader.onerror = () => {
+      setAvatarError("Gagal membaca file gambar. Coba pilih file lain.");
+    };
     reader.onload = (event) => {
       const img = new Image();
+      img.onerror = () => {
+        setAvatarError("File gambar rusak atau tidak valid.");
+      };
       img.onload = () => {
         const tempCanvas = document.createElement("canvas");
         const ctx = tempCanvas.getContext("2d");
         if (ctx) {
-          tempCanvas.width = 32; tempCanvas.height = 32;
+          tempCanvas.width = 32;
+          tempCanvas.height = 32;
           ctx.drawImage(img, 0, 0, 32, 32);
-          setPlayerAvatar(tempCanvas.toDataURL("image/png"));
+          const dataUrl = tempCanvas.toDataURL("image/png");
+          if (isSafeAvatarUrl(dataUrl)) {
+            setPlayerAvatar(dataUrl);
+          } else {
+            setAvatarError("Gambar gagal diproses dengan aman.");
+          }
         }
       };
       if (typeof event.target?.result === "string") img.src = event.target.result;
@@ -793,260 +959,348 @@ function AppInner() {
     }
     
     setPlayerNameError("");
-    
-    if (!trimmedName || !playerAvatar || !currentUser) return;
-    
+    setAvatarError("");
+
+    const safeAvatar = sanitizeAvatarUrl(playerAvatar, 1048576);
+    if (!safeAvatar) {
+      setAvatarError("Silakan unggah avatar PNG/JPG/WEBP yang valid terlebih dahulu.");
+      return;
+    }
+
+    setPlayerName(trimmedName);
+    setPlayerAvatar(safeAvatar);
+
+    // Guest mode (local-only, zero Firestore reads/writes)
+    if (isGuestRef.current || !currentUser || currentUser.isAnonymous || !currentUser.emailVerified) {
+      profileLoadedRef.current = true;
+      setShowTutorial(true);
+      changeAppState("game");
+      return;
+    }
+
+    if (isSubmittingSetupRef.current) return;
+    isSubmittingSetupRef.current = true;
+    setIsSubmittingSetup(true);
+
     // Check if profile exists
-    const { db, handleFirestoreError, OperationType } = await import('./lib/firebase');
+    const { db, handleFirestoreError, OperationType, syncLeaderboardEntry } = await import('./lib/firebase');
     const { doc, getDoc, setDoc, serverTimestamp } = await import('firebase/firestore');
     try {
       const docSnap = await getDoc(doc(db, "users", currentUser.uid));
       if (docSnap.exists()) {
+         profileLoadedRef.current = true;
+         // Wait for /users/{uid} update to complete before leaderboard sync
          await syncStateToFirebase({
-            name: playerName,
-            avatar: playerAvatar
+            name: trimmedName,
+            avatar: safeAvatar
          });
          const data = docSnap.data();
          changeAppState(data.appState || "game");
       } else {
+        // Ensure /users/{uid} is fully created (including playTimeSeconds: 0) BEFORE syncLeaderboardEntry
         await setDoc(doc(db, "users", currentUser.uid), {
           userId: currentUser.uid,
-          name: playerName,
-          avatar: playerAvatar,
+          name: trimmedName,
+          avatar: safeAvatar,
           appState: "game",
           inventory: [],
           completedNpcs: [],
           hasSeenTutorial: false,
+          playTimeSeconds: 0,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp()
+        });
+        playTimeSecondsRef.current = 0;
+        profileLoadedRef.current = true;
+        await syncLeaderboardEntry({
+          userId: currentUser.uid,
+          name: trimmedName,
+          avatar: safeAvatar,
+          inventory: [],
+          completedNpcs: [],
+          playTimeSeconds: 0
         });
         setShowTutorial(true);
         changeAppState("game");
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.CREATE, "users/" + currentUser.uid);
+      try {
+        handleFirestoreError(err, OperationType.CREATE, "users/" + currentUser.uid);
+      } catch (friendlyErr) {
+        setPlayerNameError(friendlyErr instanceof Error ? friendlyErr.message : "Gagal menyimpan profil.");
+      }
+    } finally {
+      isSubmittingSetupRef.current = false;
+      setIsSubmittingSetup(false);
     }
+  };
+
+  const spawnRewardParticles = (npcId: string, rewardText: string) => {
+    if (!kRef.current) return;
+    const k = kRef.current;
+    const npcs = k.get("npc");
+    const activeNpc = npcs.find((n: any) => n.npcId === npcId);
+    if (!activeNpc) return;
+    const originX = activeNpc.pos.x;
+    const originY = activeNpc.pos.y - 80;
+
+    for (let i = 0; i < 24; i++) {
+      k.add([
+        k.rect(8, 8),
+        k.pos(originX, originY),
+        k.color(255, 215, 0),
+        k.move(
+          k.choose([
+            k.UP, k.DOWN, k.LEFT, k.RIGHT,
+            k.vec2(1, 1), k.vec2(-1, -1), k.vec2(1, -1), k.vec2(-1, 1),
+          ]),
+          k.rand(90, 260)
+        ),
+        k.scale(k.rand(0.5, 1.4)),
+        k.opacity(1),
+        k.lifespan(1.8, { fade: 0.5 }),
+        k.z(9999),
+        "sparkle",
+      ]);
+    }
+
+    k.add([
+      k.text(`+ ${rewardText}`, { size: 22, font: "monospace" }),
+      k.pos(originX, originY - 60),
+      k.color(255, 215, 0),
+      k.move(k.UP, 90),
+      k.opacity(1),
+      k.lifespan(2.5, { fade: 1 }),
+      k.anchor("center"),
+      k.z(9999),
+    ]);
+  };
+
+  const awardNpcReward = (npcId: string, nextAppState?: AppScreenState) => {
+    const npcInfo = NPC_QUIZ[npcId];
+    if (!npcInfo) return;
+    const reward = npcInfo.itemReward;
+    const newInv =
+      reward && reward !== "Izin Masuk" && !inventoryRef.current.includes(reward)
+        ? [...inventoryRef.current, reward]
+        : inventoryRef.current;
+
+    const flagId =
+      npcId === "pengukir_jepara"
+        ? "jepara_quiz"
+        : npcId === "syahbandar_tuban"
+          ? "tuban_quiz"
+          : npcId;
+
+    let newCompleted = Array.from(new Set([...completedNpcsRef.current, flagId]));
+    const unlockedLaksamana =
+      !completedNpcsRef.current.includes("laksamana_pesisir") &&
+      newInv.includes("Ukir Kalinyamat") &&
+      newInv.includes("Kompas Tuban");
+    if (unlockedLaksamana) {
+      newCompleted = Array.from(new Set([...newCompleted, "laksamana_pesisir"]));
+    }
+
+    setInventory(newInv);
+    setCompletedNpcs(newCompleted);
+    syncStateToFirebase({
+      inventory: newInv,
+      completedNpcs: newCompleted,
+      ...(nextAppState ? { appState: nextAppState } : {}),
+    });
+
+    setRecentReward({ npcName: npcInfo.name, itemReward: reward });
+    setTimeout(() => setRecentReward(null), 4500);
+    spawnRewardParticles(npcId, reward);
+
+    if (unlockedLaksamana) {
+      setTimeout(() => setShowLaksamanaBanner(true), 600);
+    }
+  };
+
+  const handleStartSail = (dest: HarborDestination) => {
+    setShowHarbor(false);
+    setSailingDestination(dest);
+  };
+
+  const handleSailArrive = (dest: HarborDestination) => {
+    setSailingDestination(null);
+    const flag = `sail_${dest}`;
+    const newCompleted = Array.from(new Set([...completedNpcsRef.current, flag]));
+    setCompletedNpcs(newCompleted);
+    setPlayerHp(5);
+    playerHpRef.current = 5;
+    setBossStatus(null);
+    setRespawnBanner(false);
+    changeAppState(dest);
+    syncStateToFirebase({ appState: dest, completedNpcs: newCompleted });
+  };
+
+  const handleQuickTravel = (region: RegionId) => {
+    setShowHarbor(false);
+    setPlayerHp(5);
+    playerHpRef.current = 5;
+    setBossStatus(null);
+    setRespawnBanner(false);
+    changeAppState(region);
+    syncStateToFirebase({ appState: region });
+  };
+
+  const handleMangroveComplete = () => {
+    setShowMangrove(false);
+    playSound.victory();
+    awardNpcReward("kakek_rawa");
+
+    // Sprout extra mangroves on coastal water tiles right away
+    if (kRef.current) {
+      const k = kRef.current;
+      MANGROVE_BONUS_SPOTS.forEach((spot) => {
+        k.add([
+          k.sprite("bibit_bakau"),
+          k.pos(spot.x * TILE_SIZE + TILE_SIZE / 2, spot.y * TILE_SIZE + TILE_SIZE / 2),
+          k.anchor("center"),
+          k.z(-1),
+          k.scale(0.95),
+          "mangroveBonus",
+        ]);
+      });
+    }
+  };
+
+  const handleSakaTatalComplete = () => {
+    setShowSakaTatal(false);
+    playSound.victory();
+    awardNpcReward("arsitek");
+  };
+
+  const handleFishingComplete = () => {
+    setShowFishing(false);
+    playSound.victory();
+    awardNpcReward("mancing");
   };
 
   const openAction = () => {
     if (!isNearNpcRef.current) return;
     playSound.action();
 
-    if (activeNpcId === "arsitek" && inventoryRef.current.filter((i: string) => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length >= 4) {
-       // VICTORY CONDITION
-       playSound.victory();
-       changeAppState("victory");
-       
-       if (!inventoryRef.current.includes("Surya Majapahit")) {
-           const newInv = [...inventoryRef.current, "Surya Majapahit"];
-           const newCompleted = Array.from(new Set([...completedNpcs, "arsitek"]));
-           setInventory(newInv);
-           setCompletedNpcs(newCompleted);
-           syncStateToFirebase({ appState: "victory", inventory: newInv, completedNpcs: newCompleted });
-       } else {
-           syncStateToFirebase({ appState: "victory" });
-       }
-       return;
+    const collectedMaterials = inventoryRef.current.filter((i: string) =>
+      (REQUIRED_MOSQUE_MATERIALS as readonly string[]).includes(i)
+    ).length;
+
+    if (activeNpcId === "arsitek" && collectedMaterials >= 4) {
+      playSound.victory();
+      changeAppState("victory");
+      if (!inventoryRef.current.includes("Surya Majapahit")) {
+        const newInv = [...inventoryRef.current, "Surya Majapahit"];
+        const newCompleted = Array.from(new Set([...completedNpcsRef.current, "arsitek"]));
+        setInventory(newInv);
+        setCompletedNpcs(newCompleted);
+        syncStateToFirebase({ appState: "victory", inventory: newInv, completedNpcs: newCompleted });
+      } else {
+        syncStateToFirebase({ appState: "victory" });
+      }
+      return;
     }
 
     if (activeNpcId === "mancing") {
-        setShowFishing(true);
-        setFishingState("idle");
-        // Show tutorial automatically if never completed manually
-        if (!completedNpcs.includes("mancing_tutorial")) {
-            setShowFishingTutorial(true);
-            const newCompleted = [...completedNpcs, "mancing_tutorial"];
-            setCompletedNpcs(newCompleted);
-            syncStateToFirebase({ completedNpcs: newCompleted });
-        }
-        return;
+      setShowFishing(true);
+      if (!completedNpcsRef.current.includes("mancing_tutorial")) {
+        setShowFishingTutorial(true);
+        const newCompleted = Array.from(new Set([...completedNpcsRef.current, "mancing_tutorial"]));
+        setCompletedNpcs(newCompleted);
+        syncStateToFirebase({ completedNpcs: newCompleted });
+      } else {
+        setShowFishingTutorial(false);
+      }
+      return;
+    }
+
+    if (activeNpcId === "kakek_rawa") {
+      if (!completedNpcsRef.current.includes("kakek_rawa")) {
+        setShowMangrove(true);
+      } else {
+        setShowChat(true);
+      }
+      return;
     }
 
     if (activeNpcId === "kangchill") {
-        setShowChat(true);
-        if (!completedNpcs.includes("kangchill")) {
-            const reward = NPC_QUIZ.kangchill.itemReward;
-            setRecentReward({ npcName: "Kang Chill", itemReward: reward });
-            const newInv = inventoryRef.current.includes(reward) ? inventoryRef.current : [...inventoryRef.current, reward];
-            const newCompleted = [...completedNpcs, "kangchill"];
-            
-            setInventory(newInv);
-            setCompletedNpcs(newCompleted);
-            syncStateToFirebase({ inventory: newInv, completedNpcs: newCompleted });
-            setTimeout(() => setRecentReward(null), 5000);
-        }
-        return;
+      setShowChat(true);
+      if (!completedNpcsRef.current.includes("kangchill")) {
+        awardNpcReward("kangchill");
+      }
+      return;
     }
 
+    if (activeNpcId === "juru_mudi" || activeNpcId === "kembali_dermaga") {
+      playSound.wave();
+      setShowHarbor(true);
+      return;
+    }
+
+    setQuizFeedback(null);
+    setQuizWrongChoices([]);
     setShowChat(true);
     setTimer(30);
   };
 
   const handlePilihJawaban = (idx: number, isCorrect: boolean) => {
     if (isCorrect) {
-      const activeNpcQuestions = NPC_QUIZ[activeNpcId].questions;
-      if (currentQuestionIndex === activeNpcQuestions.length - 1) { // Completed last question
+      const activeNpcQuestions = NPC_QUIZ[activeNpcId]?.questions || [];
+      setQuizFeedback(null);
+      setQuizWrongChoices([]);
+      if (currentQuestionIndex === activeNpcQuestions.length - 1) {
+        if (activeNpcId === "arsitek") {
+          // Smoothly transition from Arsitek's quiz to the hands-on Saka Tatal assembly puzzle
+          playSound.success();
+          setShowChat(false);
+          setCurrentQuestionIndex(0);
+          setShowSakaTatal(true);
+          return;
+        }
         playSound.victory();
-        const reward = NPC_QUIZ[activeNpcId].itemReward;
-        let newInventory = inventory;
-        if (reward !== "Izin Masuk" && !inventory.includes(reward)) {
-           newInventory = [...inventory, reward];
-        }
-        const newCompleted = [...completedNpcs, activeNpcId];
-        
-        setInventory(newInventory);
-        setCompletedNpcs(newCompleted);
-        
-        syncStateToFirebase({
-            inventory: newInventory,
-            completedNpcs: newCompleted
-        });
-        
-        setRecentReward({ npcName: NPC_QUIZ[activeNpcId].name, itemReward: reward });
-        setTimeout(() => setRecentReward(null), 5000);
-        
-        // Spawn particle visual cue in Kaboom world
-        if (kRef.current) {
-           const k = kRef.current;
-           const npcs = k.get("npc");
-           const activeNpc = npcs.find((n: any) => n.npcId === activeNpcId);
-           if (activeNpc) {
-              const originX = activeNpc.pos.x;
-              const originY = activeNpc.pos.y - 100;
-              
-              // Emit golden sparkles
-              for (let i = 0; i < 30; i++) {
-                 k.add([
-                    k.rect(8, 8),
-                    k.pos(originX, originY),
-                    k.color(255, 215, 0),
-                    k.move(k.choose([k.UP, k.DOWN, k.LEFT, k.RIGHT, k.vec2(1,1), k.vec2(-1,-1), k.vec2(1,-1), k.vec2(-1,1)]), k.rand(100, 300)),
-                    k.scale(k.rand(0.5, 1.5)),
-                    k.opacity(1),
-                    k.lifespan(2, { fade: 0.5 }),
-                    k.z(9999),
-                    "sparkle"
-                 ]);
-              }
-
-              // Emit a floating "+ Reward" text
-              k.add([
-                 k.text(`+ ${reward}`, { size: 24, font: "apl386" }),
-                 k.pos(originX, originY - 100),
-                 k.color(255, 215, 0),
-                 k.move(k.UP, 100),
-                 k.opacity(1),
-                 k.lifespan(3, { fade: 1 }),
-                 k.anchor("center"),
-                 k.z(9999)
-              ]);
-           }
-        }
-
-        // Show success dialog but DON'T dismiss
-        // User clicks "Tutup" to dismiss.
-        // If it's kijaga, they click "Tutup" to enter open world.
+        awardNpcReward(activeNpcId);
       } else {
         playSound.success();
         setCurrentQuestionIndex((prev) => prev + 1);
         setTimer(30);
       }
     } else {
-      playSound.fail();
-      setIsWasted(true);
-      setCurrentQuestionIndex(0);
-      setShowChat(false);
+      playSound.hint();
+      const reply =
+        NPC_QUIZ[activeNpcId]?.questions?.[currentQuestionIndex]?.wrongReply ||
+        "Belum tepat, pengembara. Coba simak kembali dan pilih jawaban lainnya.";
+      setQuizWrongChoices((prev) => (prev.includes(idx) ? prev : [...prev, idx]));
+      setQuizFeedback({ reply, timedOut: false });
     }
   };
 
+  const handleRetryQuestion = () => {
+    playSound.click();
+    setQuizFeedback(null);
+    setTimer(30);
+  };
+
   const closeChatDialog = () => {
-      playSound.click();
-      setShowChat(false);
-      setCurrentQuestionIndex(0);
-      setCompletedDialogView("options");
-      if (activeNpcId === "kijaga" && appState === "game") {
-          changeAppState("open_world");
-          syncStateToFirebase({ appState: "open_world" });
-      }
+    playSound.click();
+    setShowChat(false);
+    setCurrentQuestionIndex(0);
+    setQuizFeedback(null);
+    setQuizWrongChoices([]);
+    setCompletedDialogView("options");
+    if (activeNpcId === "kijaga" && appState === "game") {
+      changeAppState("open_world");
+      syncStateToFirebase({ appState: "open_world" });
+    }
   };
 
   // ==========================================
   // LOGIKA ENGINE KABOOM (TILESET ASSETS)
-  const isKaboomRunning = appState === "game" || appState === "open_world";
   // ==========================================
   useEffect(() => {
     if (!isKaboomRunning || !canvasRef.current || !playerAvatar) return;
-    if (kRef.current) return; // already initialized
+    if (kRef.current) return;
 
-    if (!socketRef.current) {
-       const socket = io();
-       socketRef.current = socket;
-       
-       socket.on("connect", () => {
-         socket.emit("join", {
-           name: playerName,
-           avatar: playerAvatar,
-           appState,
-           inventory: inventoryRef.current,
-           completedNpcs: completedNpcsRef.current,
-           x: 0,
-           y: 0
-         });
-       });
-
-       socket.on("currentPlayers", (players) => {
-         players.forEach((p: any) => {
-           if (p.id !== socket.id) {
-             remotePlayersRef.current[p.id] = p;
-             if (p.avatar && kRef.current) {
-                try {
-                  const k = kRef.current;
-                  k.loadSprite(`avatar_${p.id}`, p.avatar);
-                } catch(e) {}
-             }
-           }
-         });
-       });
-
-       socket.on("playerJoined", (p) => {
-         if (p.id !== socket.id) {
-           remotePlayersRef.current[p.id] = p;
-           if (p.avatar && kRef.current) {
-              try {
-                const k = kRef.current;
-                k.loadSprite(`avatar_${p.id}`, p.avatar);
-              } catch(e) {}
-           }
-         }
-       });
-
-       socket.on("playerUpdated", (data) => {
-         if (remotePlayersRef.current[data.id]) {
-           if (data.inventory !== undefined) remotePlayersRef.current[data.id].inventory = data.inventory;
-           if (data.completedNpcs !== undefined) remotePlayersRef.current[data.id].completedNpcs = data.completedNpcs;
-           if (data.appState !== undefined) remotePlayersRef.current[data.id].appState = data.appState;
-           if (data.selectedEquipment !== undefined) remotePlayersRef.current[data.id].selectedEquipment = data.selectedEquipment;
-         }
-       });
-
-       socket.on("playerMoved", (data) => {
-          if (remotePlayersRef.current[data.id]) {
-            remotePlayersRef.current[data.id].x = data.x;
-            remotePlayersRef.current[data.id].y = data.y;
-          }
-       });
-
-       socket.on("playerLeft", (id) => {
-          delete remotePlayersRef.current[id];
-          if (kRef.current) {
-             const k = kRef.current;
-             const players = k.get(`remote_${id}`);
-             players.forEach((p: any) => k.destroy(p));
-          }
-       });
-    }
-
-    // Let Kaboom natively handle its sizing without constraints
     const k = kaboom({
       global: false,
       canvas: canvasRef.current,
@@ -1071,13 +1325,19 @@ function AppInner() {
     k.loadSprite("prajurit", "/prajurit.png");
     k.loadSprite("arsitek", "/arsitek.png");
     k.loadSprite("syahbandar", "/syahbandar.png");
-    k.loadSprite("kangchill", "/assets/kang-chill.png");
     k.loadSprite("kakek_rawa", getEmojiUrl("👴"));
     k.loadSprite("bibit_bakau", getEmojiUrl("🌱"));
+    k.loadSprite("juru_mudi", getEmojiUrl("🧑‍✈️"));
+    k.loadSprite("kembali_dermaga", getEmojiUrl("⚓"));
+    k.loadSprite("pengukir_jepara", getEmojiUrl("🧔"));
+    k.loadSprite("syahbandar_tuban", getEmojiUrl("👳"));
+    k.loadSprite("boat_prop", getEmojiUrl("⛵"));
+    k.loadSprite("enemy_raider", getEmojiUrl("🗡️"));
+    k.loadSprite("enemy_boss", getEmojiUrl("🏴‍☠️"));
     Object.entries(INVENTORY_DETAILS).forEach(([key, val]) => {
-        k.loadSprite("item_" + key, getEmojiUrl(val.icon));
+      k.loadSprite("item_" + key, getEmojiUrl(val.icon));
     });
-    
+
     k.loadSprite("rumput", getAssetUrl("rumput"));
     k.loadSprite("jalan", getAssetUrl("jalan"));
     k.loadSprite("air", getAssetUrl("air"));
@@ -1118,18 +1378,7 @@ function AppInner() {
             return [k.rect(TILE_SIZE, TILE_SIZE), k.color(r, g, b)];
         };
 
-        const petaGate = [
-            "#############", 
-            "#         ###", 
-            "# ###===### #", 
-            "# ###===### #", 
-            "# ###===### #", 
-            "# ###===### #", 
-            "# ###===### #", 
-            "#############"
-        ];
-
-        k.addLevel(petaGate, {
+        k.addLevel(PETA_GATE, {
             tileWidth: TILE_SIZE,
             tileHeight: TILE_SIZE,
             pos: k.vec2(k.center().x - (13 * TILE_SIZE) / 2, k.center().y - (8 * TILE_SIZE) / 2),
@@ -1154,7 +1403,7 @@ function AppInner() {
             k.sprite("playerAsset"), k.scale(1.5), k.pos(k.center().x, k.center().y + 100),
             k.area({ shape: new k.Rect(k.vec2(0, 8), 16, 16) }), k.body(), k.anchor("center"), k.z(0), "player"
         ]);
-        if (socketRef.current) socketRef.current.emit("move", {x: currentPlayer.pos.x, y: currentPlayer.pos.y});
+        emitMoveRef.current(currentPlayer.pos.x, currentPlayer.pos.y, true);
         
         const eqNode = currentPlayer.add([
             k.sprite("item_Kayu Jati"),
@@ -1240,41 +1489,6 @@ function AppInner() {
         k.camScale(getCamScale());
         k.onUpdate(() => { k.camScale(getCamScale()); });
 
-        const petaDemak = [
-            "##################################################", 
-            "##################################################", 
-            "###         ooooo         =                  #####", 
-            "###        ooooooo        =                  #####", 
-            "###         ooooo         =         JJJJJ    #####", 
-            "###                       =         JJJJJ    #####", 
-            "###                       =         JJJJJ    #####", 
-            "###                       =                  #####", 
-            "###                       =                  #####", 
-            "###    ====================                  #####", 
-            "###    =                                     #####", 
-            "###    =                                     #####", 
-            "###    =                        =============#####", 
-            "###    =                        =            #####", 
-            "###    ==========================     JJJJJ  #####", 
-            "###                             =     JJJJJ  #####", 
-            "###                             =     JJJJJ  #####", 
-            "###                             =            #####", 
-            "###                             =            #####", 
-            "###             =================            #####", 
-            "###                     =                    #####", 
-            "###                     =                    #####", 
-            "###....                 =                    #####", 
-            "###....                 =                    #####", 
-            "###....                 =                    #####", 
-            "~~~~~~~~~~~~~~~~~~~~~~~+++~~~~~~~~~~~~~~~~~~~~~~~~", 
-            "~~~~~~~~~~~~~~~~~~~~~~~+++~~~~~~~~~~~~~~~~~~~~~~~~", 
-            "~~~~~~~~~~~~~~~~~~~~~~~+++~~~~~~~~~~~~~~~~~~~~~~~~", 
-            "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~##", 
-            "##################################################"  
-        ];
-
-        const TILE_SIZE = 64; 
-
         const getSpriteOrFallback = (spriteName: string, r: number, g: number, b: number) => {
             try {
                 if (k.getSprite(spriteName)) return [k.sprite(spriteName, { width: TILE_SIZE, height: TILE_SIZE })];
@@ -1282,7 +1496,7 @@ function AppInner() {
             return [k.rect(TILE_SIZE, TILE_SIZE), k.color(r, g, b)];
         };
         
-        k.addLevel(petaDemak, {
+        k.addLevel(PETA_DEMAK, {
             tileWidth: TILE_SIZE,
             tileHeight: TILE_SIZE,
             tiles: {
@@ -1309,10 +1523,7 @@ function AppInner() {
             const t = k.time();
             const offset = (w.pos.x / 64 + w.pos.y / 64) * 0.5;
             const wave = Math.sin(t * 3 + offset); 
-            // Subtly tint color to simulate ripples
             w.color = k.rgb(220 + wave * 20, 235 + wave * 15, 255);
-            // Optionally, add a slight scale pulse:
-            // w.scale = k.vec2(1 + wave * 0.05); // this could cause gaps though, let's stick to color pulse
         });
 
         currentPlayer = k.add([
@@ -1321,7 +1532,7 @@ function AppInner() {
             k.area({ shape: new k.Rect(k.vec2(0, 8), 16, 16) }), k.body(), k.anchor("center"), k.z(0), "player",
             { afkTimer: 0 }
         ]);
-        if (socketRef.current) socketRef.current.emit("move", {x: currentPlayer.pos.x, y: currentPlayer.pos.y});
+        emitMoveRef.current(currentPlayer.pos.x, currentPlayer.pos.y, true);
         
         const eqNode = currentPlayer.add([
             k.sprite("item_Kayu Jati"),
@@ -1344,13 +1555,14 @@ function AppInner() {
                 "syahbandar": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
                 "kangchill": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
                 "mancing": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
-                "kakek_rawa": { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 },
+                "kakek_rawa": { scale: 0.85, shadowY: 26, areaHeight: 40, areaOffset: 8 },
+                "juru_mudi": { scale: 0.9, shadowY: 26, areaHeight: 44, areaOffset: 8 },
             };
             const props = npcProps[id] || { scale: 0.08, shadowY: 450, areaHeight: 800, areaOffset: 250 };
 
             const comps: any[] = [
                 k.pos((x * TILE_SIZE) + (TILE_SIZE / 2), (y * TILE_SIZE) + (TILE_SIZE / 2)),
-                k.area({ shape: new k.Rect(k.vec2(0, props.areaOffset), 800, props.areaHeight) }), k.body({isStatic: true}), k.anchor("center"), k.z(0), "npc", k.scale(props.scale),
+                k.area({ shape: new k.Rect(k.vec2(0, props.areaOffset), id === "kakek_rawa" || id === "juru_mudi" ? 48 : 800, props.areaHeight) }), k.body({isStatic: true}), k.anchor("center"), k.z(0), "npc", k.scale(props.scale),
                 { npcId: id, npcName: name, originalScale: props.scale }
             ];
             
@@ -1375,25 +1587,542 @@ function AppInner() {
         makeFallbackNpc(15, 6, 50, 200, 200, "syahbandar", "Syahbandar");
 
         // Tikar at (3, 22) to (6, 24)
-        const tikar = k.add([
+        k.add([
             k.sprite("tikar_santai", { width: 4 * TILE_SIZE, height: 3 * TILE_SIZE }),
             k.pos(3 * TILE_SIZE, 22 * TILE_SIZE),
             k.area(), k.z(-2), "npc",
             { npcId: "tikar", npcName: "Tikar Santai" }
         ]);
         
-        // Kang Chill at (6, 24)
+        // Kang Chill & Area Memancing
         makeFallbackNpc(6, 24, 100, 200, 255, "kangchill", "Kang Chill");
         makeFallbackNpc(14, 24, 0, 150, 255, "mancing", "Area Memancing");
         
-        // Kakek Rawa at (45, 20)
-        makeFallbackNpc(45, 20, 100, 200, 100, "kakek_rawa", "Kakek Rawa");
-        k.add([ k.sprite("bibit_bakau"), k.pos(44 * TILE_SIZE, 20 * TILE_SIZE), k.z(-1), k.scale(0.8) ]);
-        k.add([ k.sprite("bibit_bakau"), k.pos(46 * TILE_SIZE, 21 * TILE_SIZE), k.z(-1), k.scale(0.8) ]);
-        k.add([ k.sprite("bibit_bakau"), k.pos(45 * TILE_SIZE, 19 * TILE_SIZE), k.z(-1), k.scale(0.8) ]);
+        // Kakek Rawa at accessible coastal shoreline with mangrove seedlings cleanly aligned over water tiles (~)
+        makeFallbackNpc(KAKEK_RAWA_POS.x, KAKEK_RAWA_POS.y, 100, 200, 100, "kakek_rawa", "Kakek Rawa");
+        // Dermaga Bintoro Juru Mudi & anchored wooden boat on the peaceful Demak coast
+        makeFallbackNpc(DERMAGA_BINTORO_POS.x, DERMAGA_BINTORO_POS.y, 56, 189, 248, "juru_mudi", "Dermaga Bintoro");
+        const boatProp = k.add([
+            k.sprite("boat_prop"),
+            k.pos(DERMAGA_BINTORO_POS.x * TILE_SIZE + TILE_SIZE / 2, (DERMAGA_BINTORO_POS.y + 1.45) * TILE_SIZE),
+            k.anchor("center"),
+            k.z(-1),
+            k.scale(1.15),
+            "harborBoat"
+        ]);
+        boatProp.onUpdate(() => {
+            if (lowGraphicsRef.current) return;
+            boatProp.pos.y = (DERMAGA_BINTORO_POS.y + 1.45) * TILE_SIZE + Math.sin(k.time() * 2.1) * 4;
+        });
+        MANGROVE_INITIAL_SPOTS.forEach((spot) => {
+            k.add([
+                k.sprite("bibit_bakau"),
+                k.pos(spot.x * TILE_SIZE + TILE_SIZE / 2, spot.y * TILE_SIZE + TILE_SIZE / 2),
+                k.anchor("center"),
+                k.z(-1),
+                k.scale(0.85),
+                "mangroveSeedling"
+            ]);
+        });
+        if (completedNpcsRef.current.includes("kakek_rawa")) {
+            MANGROVE_BONUS_SPOTS.forEach((spot) => {
+                k.add([
+                    k.sprite("bibit_bakau"),
+                    k.pos(spot.x * TILE_SIZE + TILE_SIZE / 2, spot.y * TILE_SIZE + TILE_SIZE / 2),
+                    k.anchor("center"),
+                    k.z(-1),
+                    k.scale(0.95),
+                    "mangroveBonus"
+                ]);
+            });
+        }
+
+        // Soft dusk fireflies & drifting ambient clouds (skipped automatically in Low Graphics mode)
+        const worldW = 50 * TILE_SIZE;
+        const worldH = 30 * TILE_SIZE;
+        for (let i = 0; i < 6; i++) {
+            const cloud = k.add([
+                k.rect(220 + (i % 3) * 80, 74 + (i % 2) * 32, { radius: 36 }),
+                k.pos((i * 580) % worldW, 180 + (i * 290) % (worldH - 360)),
+                k.color(20, 26, 42),
+                k.opacity(0.08),
+                k.z(850),
+                { speed: 14 + (i % 3) * 6 },
+                "ambientCloud"
+            ]);
+            cloud.onUpdate(() => {
+                if (lowGraphicsRef.current) {
+                    cloud.opacity = 0;
+                    return;
+                }
+                cloud.opacity = 0.08;
+                cloud.pos.x += cloud.speed * k.dt();
+                if (cloud.pos.x > worldW + 200) {
+                    cloud.pos.x = -320;
+                }
+            });
+        }
+
+        const fireflyClusters = [
+            { cx: 14, cy: 24 }, // river fishing bank
+            { cx: 35, cy: 15 }, // masjid courtyard
+            { cx: 42, cy: 24 }, // mangrove coast
+            { cx: 12, cy: 7 },  // dalang northern forest
+        ];
+        fireflyClusters.forEach(({ cx, cy }, cIdx) => {
+            for (let f = 0; f < 5; f++) {
+                const baseX = (cx + (f - 2) * 1.4) * TILE_SIZE;
+                const baseY = (cy + ((f % 2 === 0 ? -1 : 1) * 1.1)) * TILE_SIZE;
+                const phase = cIdx * 1.7 + f * 1.3;
+                const fly = k.add([
+                    k.circle(4),
+                    k.pos(baseX, baseY),
+                    k.color(255, 224, 128),
+                    k.opacity(0.55),
+                    k.z(860),
+                    { baseX, baseY, phase },
+                    "ambientFirefly"
+                ]);
+                fly.onUpdate(() => {
+                    if (lowGraphicsRef.current) {
+                        fly.opacity = 0;
+                        return;
+                    }
+                    const t = k.time() + fly.phase;
+                    fly.pos.x = fly.baseX + Math.sin(t * 0.7) * 26;
+                    fly.pos.y = fly.baseY + Math.cos(t * 0.9) * 18;
+                    fly.opacity = 0.25 + (Math.sin(t * 2.2) + 1) * 0.3;
+                });
+            }
+        });
 
         initPlayerMovementAndCamera();
     });
+
+    const buildHarborScene = (regionId: HarborDestination) => {
+        const cfg = REGION_MAPS[regionId];
+        const mapW = cfg.width * TILE_SIZE;
+        const mapH = cfg.height * TILE_SIZE;
+
+        const getCamScale = () => {
+            if (k.width() < 640) return k.vec2(0.7, 0.7);
+            if (k.width() < 1024) return k.vec2(0.85, 0.85);
+            return k.vec2(1, 1);
+        };
+        k.camScale(getCamScale());
+        k.onUpdate(() => { k.camScale(getCamScale()); });
+
+        const getSpriteOrFallback = (spriteName: string, r: number, g: number, b: number) => {
+            try {
+                if (k.getSprite(spriteName)) return [k.sprite(spriteName, { width: TILE_SIZE, height: TILE_SIZE })];
+            } catch (e) {}
+            return [k.rect(TILE_SIZE, TILE_SIZE), k.color(r, g, b)];
+        };
+
+        // Ground layer with regional tint (warm teak in Jepara, coastal sandstone in Tuban)
+        k.add([
+            k.rect(mapW, mapH),
+            k.color(regionId === "jepara" ? 45 : 64, regionId === "jepara" ? 96 : 100, regionId === "jepara" ? 42 : 52),
+            k.pos(0, 0),
+            k.z(-3),
+        ]);
+        try {
+            if (k.getSprite("rumput")) {
+                k.add([
+                    k.sprite("rumput", { tiled: true, width: mapW, height: mapH }),
+                    k.pos(0, 0),
+                    k.opacity(0.65),
+                    k.z(-2),
+                ]);
+            }
+        } catch (e) {}
+
+        k.addLevel(cfg.grid, {
+            tileWidth: TILE_SIZE,
+            tileHeight: TILE_SIZE,
+            tiles: {
+                " ": () => [],
+                ".": () => [k.rect(TILE_SIZE, TILE_SIZE), k.color(214, 189, 134), k.z(-2)],
+                "#": () => [...getSpriteOrFallback("pohon", 18, 60, 18), k.area(), k.body({ isStatic: true }), k.z(0), "wall"],
+                "o": () => [...getSpriteOrFallback("pohon", 20, 72, 22), k.area(), k.body({ isStatic: true }), k.z(0), "wall"],
+                "J": () => [...getSpriteOrFallback("joglo", regionId === "jepara" ? 139 : 122, 69, 28), k.area(), k.body({ isStatic: true }), k.z(0), "wall"],
+                "~": () => [...getSpriteOrFallback("air", 25, 80, 145), k.area(), k.body({ isStatic: true }), k.z(-2), "wall", "water", k.color(255, 255, 255)],
+                "=": () => [...getSpriteOrFallback("jalan", 175, 142, 95), k.z(-1), "path"],
+                "+": () => [...getSpriteOrFallback("jembatan", 110, 62, 28), k.z(-1), "path"],
+            },
+        });
+
+        k.onUpdate("water", (w) => {
+            if (lowGraphicsRef.current) return;
+            const wave = Math.sin(k.time() * 3 + (w.pos.x / 64 + w.pos.y / 64) * 0.5);
+            w.color = k.rgb(210 + wave * 20, 232 + wave * 15, 255);
+        });
+
+        const dockWorldX = cfg.dockPos.x * TILE_SIZE + TILE_SIZE / 2;
+        const dockWorldY = cfg.dockPos.y * TILE_SIZE + TILE_SIZE / 2;
+
+        // Player spawn safely on dock
+        currentPlayer = k.add([
+            k.sprite("playerAsset"),
+            k.scale(1.5),
+            k.pos(dockWorldX, dockWorldY),
+            k.area({ shape: new k.Rect(k.vec2(0, 8), 16, 16) }),
+            k.body(),
+            k.anchor("center"),
+            k.opacity(1),
+            k.z(0),
+            "player",
+            { afkTimer: 0 },
+        ]);
+        emitMoveRef.current(currentPlayer.pos.x, currentPlayer.pos.y, true);
+        addDropShadow(currentPlayer);
+
+        // Dock boat prop & return interactable
+        const boat = k.add([
+            k.sprite("boat_prop"),
+            k.pos(dockWorldX, dockWorldY + 1.35 * TILE_SIZE),
+            k.anchor("center"),
+            k.scale(1.2),
+            k.z(-1),
+            "harborBoat",
+        ]);
+        boat.onUpdate(() => {
+            if (lowGraphicsRef.current) return;
+            boat.pos.y = dockWorldY + 1.35 * TILE_SIZE + Math.sin(k.time() * 2.2) * 4;
+        });
+
+        cfg.npcs.forEach((pin) => {
+            const spriteName = pin.id === "kembali_dermaga" ? "kembali_dermaga" : pin.id;
+            const n = k.add([
+                k.sprite(spriteName),
+                k.pos(pin.x * TILE_SIZE + TILE_SIZE / 2, pin.y * TILE_SIZE + TILE_SIZE / 2),
+                k.area({ shape: new k.Rect(k.vec2(0, 8), 46, 42) }),
+                k.body({ isStatic: true }),
+                k.anchor("center"),
+                k.scale(0.95),
+                k.z(0),
+                "npc",
+                {
+                    npcId: pin.id,
+                    npcName: pin.id === "kembali_dermaga" ? "Dermaga (Berlayar)" : NPC_QUIZ[pin.id]?.name || pin.label,
+                    originalScale: 0.95,
+                },
+            ]);
+            addDropShadow(n, 24);
+        });
+
+        // Subtle regional dusk fireflies
+        for (let f = 0; f < 10; f++) {
+            const bx = (6 + (f * 2.7) % (cfg.width - 10)) * TILE_SIZE;
+            const by = (5 + (f * 3.1) % (cfg.height - 8)) * TILE_SIZE;
+            const phase = f * 1.4;
+            const fly = k.add([
+                k.circle(4),
+                k.pos(bx, by),
+                k.color(regionId === "jepara" ? 255 : 150, regionId === "jepara" ? 215 : 230, regionId === "jepara" ? 120 : 255),
+                k.opacity(0.45),
+                k.z(860),
+                { bx, by, phase },
+            ]);
+            fly.onUpdate(() => {
+                if (lowGraphicsRef.current) { fly.opacity = 0; return; }
+                const t = k.time() + fly.phase;
+                fly.pos.x = fly.bx + Math.sin(t * 0.8) * 22;
+                fly.pos.y = fly.by + Math.cos(t * 1.0) * 16;
+                fly.opacity = 0.2 + (Math.sin(t * 2.4) + 1) * 0.28;
+            });
+        }
+
+        // Combat state local to harbor scene
+        let invulnTimer = 0;
+        let slashCd = 0;
+        let dodgeCd = 0;
+        let respawning = false;
+        let lastBossShownHp = -1;
+        playerHpRef.current = 5;
+        setPlayerHp(5);
+        setDodgeReady(true);
+        setBossStatus(null);
+        setRespawnBanner(false);
+
+        const triggerSafeRespawn = () => {
+            if (respawning) return;
+            respawning = true;
+            respawnBannerRef.current = true;
+            setRespawnBanner(true);
+            playSound.fail();
+            setTimeout(() => {
+                if (!currentPlayer) return;
+                currentPlayer.pos.x = dockWorldX;
+                currentPlayer.pos.y = dockWorldY;
+                invulnTimer = 1.6;
+                playerHpRef.current = 5;
+                setPlayerHp(5);
+                respawning = false;
+                respawnBannerRef.current = false;
+                setRespawnBanner(false);
+            }, 1350);
+        };
+
+        const damagePlayer = (amount: number, fromPos: any) => {
+            if (invulnTimer > 0 || respawning) return;
+            if (currentPlayer.pos.y >= 18.2 * TILE_SIZE) return; // Safe dock zone
+            invulnTimer = 0.9;
+            playSound.hurt();
+            const nextHp = Math.max(0, playerHpRef.current - amount);
+            playerHpRef.current = nextHp;
+            setPlayerHp(nextHp);
+
+            // Push player slightly away
+            const diff = currentPlayer.pos.sub(fromPos);
+            const len = Math.max(1, diff.len());
+            currentPlayer.pos.x = Math.max(64, Math.min(mapW - 64, currentPlayer.pos.x + (diff.x / len) * 28));
+            currentPlayer.pos.y = Math.max(64, Math.min(mapH - 192, currentPlayer.pos.y + (diff.y / len) * 28));
+
+            k.add([
+                k.text(`-${amount} HP`, { size: 20, font: "monospace" }),
+                k.pos(currentPlayer.pos.x, currentPlayer.pos.y - 44),
+                k.color(255, 90, 90),
+                k.move(k.UP, 65),
+                k.lifespan(0.7, { fade: 0.3 }),
+                k.anchor("center"),
+                k.z(9999),
+            ]);
+
+            if (nextHp <= 0) {
+                triggerSafeRespawn();
+            }
+        };
+
+        // Spawn regional raiders & 1 Captain mini-boss (boss skipped if already defeated)
+        const bossFlag = regionId === "jepara" ? "jepara_boss" : "tuban_boss";
+        REGION_ENEMIES[regionId].forEach((spawn) => {
+            if (spawn.isBoss && completedNpcsRef.current.includes(bossFlag)) return;
+
+            const startX = spawn.x * TILE_SIZE + TILE_SIZE / 2;
+            const startY = spawn.y * TILE_SIZE + TILE_SIZE / 2;
+            const enemy = k.add([
+                k.sprite(spawn.isBoss ? "enemy_boss" : "enemy_raider"),
+                k.pos(startX, startY),
+                k.area({ shape: new k.Rect(k.vec2(0, 4), spawn.isBoss ? 48 : 38, spawn.isBoss ? 48 : 38) }),
+                k.anchor("center"),
+                k.scale(spawn.isBoss ? 1.2 : 0.9),
+                k.color(255, 255, 255),
+                k.opacity(1),
+                k.z(10),
+                "enemy",
+                {
+                    enemyId: spawn.id,
+                    enemyName: spawn.name,
+                    homeX: startX,
+                    homeY: startY,
+                    hp: spawn.hp,
+                    maxHp: spawn.hp,
+                    speed: spawn.speed,
+                    damage: spawn.damage,
+                    isBoss: Boolean(spawn.isBoss),
+                    flashTimer: 0,
+                    telegraphTimer: 0,
+                    attackCd: 0.6,
+                    patrolDir: Math.random() < 0.5 ? -1 : 1,
+                },
+            ]);
+            addDropShadow(enemy, 24);
+
+            enemy.onUpdate(() => {
+                if (respawning || showChatRef.current || isPausedRef.current || showHarborRef.current || showMapRef.current) return;
+
+                if (enemy.flashTimer > 0) {
+                    enemy.flashTimer -= k.dt();
+                    enemy.opacity = enemy.flashTimer > 0 ? 0.55 : 1;
+                }
+                if (enemy.attackCd > 0) enemy.attackCd -= k.dt();
+
+                const distToPlayer = enemy.pos.dist(currentPlayer.pos);
+                const playerInCombatZone = currentPlayer.pos.y < 18.2 * TILE_SIZE;
+
+                if (enemy.isBoss && distToPlayer < 420 && lastBossShownHp !== enemy.hp) {
+                    lastBossShownHp = enemy.hp;
+                    setBossStatus({ name: enemy.enemyName, hp: enemy.hp, maxHp: enemy.maxHp });
+                } else if (enemy.isBoss && distToPlayer >= 520 && lastBossShownHp !== -1) {
+                    lastBossShownHp = -1;
+                    setBossStatus(null);
+                }
+
+                if (playerInCombatZone && distToPlayer < (enemy.isBoss ? 290 : 220)) {
+                    if (distToPlayer < 90 && enemy.attackCd <= 0 && enemy.telegraphTimer <= 0) {
+                        enemy.telegraphTimer = 0.34;
+                        enemy.color = k.rgb(255, 220, 80); // Telegraph pause
+                    } else if (enemy.telegraphTimer > 0) {
+                        enemy.telegraphTimer -= k.dt();
+                        if (enemy.telegraphTimer <= 0) {
+                            enemy.color = k.rgb(255, 255, 255);
+                            enemy.attackCd = enemy.isBoss ? 1.0 : 1.25;
+                            const dir = currentPlayer.pos.sub(enemy.pos).unit();
+                            enemy.pos.x += dir.x * 28;
+                            enemy.pos.y += dir.y * 28;
+                            if (enemy.pos.dist(currentPlayer.pos) < 58) {
+                                damagePlayer(enemy.damage, enemy.pos);
+                            }
+                        }
+                    } else {
+                        const dir = currentPlayer.pos.sub(enemy.pos).unit();
+                        enemy.pos.x += dir.x * enemy.speed * k.dt();
+                        enemy.pos.y += dir.y * enemy.speed * k.dt();
+                        if (distToPlayer < 42) {
+                            damagePlayer(enemy.damage, enemy.pos);
+                        }
+                    }
+                } else {
+                    enemy.color = k.rgb(255, 255, 255);
+                    enemy.telegraphTimer = 0;
+                    enemy.pos.x += enemy.patrolDir * 36 * k.dt();
+                    if (Math.abs(enemy.pos.x - enemy.homeX) > 96) {
+                        enemy.patrolDir *= -1;
+                    }
+                }
+
+                // Keep enemies out of safe dock beach
+                enemy.pos.x = Math.max(96, Math.min(mapW - 96, enemy.pos.x));
+                enemy.pos.y = Math.max(96, Math.min(17.4 * TILE_SIZE, enemy.pos.y));
+                enemy.z = enemy.pos.y;
+            });
+        });
+
+        // Keris Slash & Dodge Dash handlers wired to ref for keyboard + mobile buttons
+        const performSlash = () => {
+            if (slashCd > 0 || respawning || showChatRef.current || isPausedRef.current || showHarborRef.current) return;
+            slashCd = 0.28;
+            playSound.slash();
+
+            const fx = playerFacingRef.current.x;
+            const fy = playerFacingRef.current.y;
+            const norm = Math.hypot(fx, fy) || 1;
+            const dirX = fx / norm;
+            const dirY = fy / norm;
+            const arcX = currentPlayer.pos.x + dirX * 52;
+            const arcY = currentPlayer.pos.y + dirY * 52;
+
+            const arc = k.add([
+                k.rect(54, 18, { radius: 8 }),
+                k.pos(arcX, arcY),
+                k.rotate(Math.atan2(dirY, dirX) * (180 / Math.PI) + 90),
+                k.color(255, 210, 90),
+                k.opacity(0.9),
+                k.anchor("center"),
+                k.lifespan(0.14, { fade: 0.08 }),
+                k.z(999),
+            ]);
+            void arc;
+
+            k.get("enemy").forEach((enemy: any) => {
+                if (enemy.pos.dist(k.vec2(arcX, arcY)) <= (enemy.isBoss ? 78 : 66)) {
+                    enemy.hp -= 1;
+                    enemy.flashTimer = 0.2;
+                    enemy.telegraphTimer = 0;
+                    const pushDir = enemy.pos.sub(currentPlayer.pos).unit();
+                    enemy.pos.x += pushDir.x * 34;
+                    enemy.pos.y += pushDir.y * 34;
+                    playSound.hit();
+
+                    k.add([
+                        k.text("-1", { size: 22, font: "monospace" }),
+                        k.pos(enemy.pos.x, enemy.pos.y - 38),
+                        k.color(255, 230, 120),
+                        k.move(k.UP, 70),
+                        k.lifespan(0.6, { fade: 0.3 }),
+                        k.anchor("center"),
+                        k.z(9999),
+                    ]);
+
+                    if (enemy.isBoss) {
+                        lastBossShownHp = Math.max(0, enemy.hp);
+                        setBossStatus(
+                            enemy.hp > 0
+                                ? { name: enemy.enemyName, hp: enemy.hp, maxHp: enemy.maxHp }
+                                : null
+                        );
+                    }
+
+                    if (enemy.hp <= 0) {
+                        const deathPos = enemy.pos.clone();
+                        const wasBoss = enemy.isBoss;
+                        k.destroy(enemy);
+
+                        for (let s = 0; s < (wasBoss ? 22 : 10); s++) {
+                            k.add([
+                                k.rect(7, 7),
+                                k.pos(deathPos.x, deathPos.y),
+                                k.color(wasBoss ? 255 : 250, wasBoss ? 215 : 160, 60),
+                                k.move(k.rand(0, 360), k.rand(80, 210)),
+                                k.lifespan(0.8, { fade: 0.4 }),
+                                k.z(999),
+                            ]);
+                        }
+
+                        if (wasBoss && !completedNpcsRef.current.includes(bossFlag)) {
+                            playSound.victory();
+                            const newComp = Array.from(new Set([...completedNpcsRef.current, bossFlag]));
+                            setCompletedNpcs(newComp);
+                            syncStateToFirebase({ completedNpcs: newComp });
+                            setRecentReward({
+                                npcName: enemy.enemyName,
+                                itemReward: `Pelabuhan ${cfg.label} Aman!`,
+                            });
+                            setTimeout(() => setRecentReward(null), 4500);
+                        }
+                    }
+                }
+            });
+        };
+
+        const performDodge = () => {
+            if (dodgeCd > 0 || respawning || showChatRef.current || isPausedRef.current || showHarborRef.current) return;
+            dodgeCd = 1.2;
+            invulnTimer = Math.max(invulnTimer, 0.42);
+            setDodgeReady(false);
+            playSound.dodge();
+
+            const fx = playerFacingRef.current.x;
+            const fy = playerFacingRef.current.y;
+            const norm = Math.hypot(fx, fy) || 1;
+            currentPlayer.pos.x = Math.max(64, Math.min(mapW - 64, currentPlayer.pos.x + (fx / norm) * 124));
+            currentPlayer.pos.y = Math.max(64, Math.min(mapH - 192, currentPlayer.pos.y + (fy / norm) * 124));
+
+            k.add([
+                k.circle(24),
+                k.pos(currentPlayer.pos.x, currentPlayer.pos.y),
+                k.color(120, 210, 255),
+                k.opacity(0.45),
+                k.anchor("center"),
+                k.lifespan(0.22, { fade: 0.15 }),
+                k.z(2),
+            ]);
+        };
+
+        combatActionRef.current = { slash: performSlash, dodge: performDodge };
+
+        k.onUpdate(() => {
+            if (slashCd > 0) slashCd -= k.dt();
+            if (dodgeCd > 0) {
+                dodgeCd -= k.dt();
+                if (dodgeCd <= 0) setDodgeReady(true);
+            }
+            if (invulnTimer > 0) {
+                invulnTimer -= k.dt();
+                if (currentPlayer) {
+                    currentPlayer.opacity = Math.floor(k.time() * 16) % 2 === 0 ? 0.55 : 1;
+                }
+            } else if (currentPlayer) {
+                currentPlayer.opacity = 1;
+            }
+        });
+
+        initPlayerMovementAndCamera();
+    };
+
+    k.scene("jepara", () => buildHarborScene("jepara"));
+    k.scene("tuban", () => buildHarborScene("tuban"));
 
     const initPlayerMovementAndCamera = () => {
         k.onDraw(() => {
@@ -1462,7 +2191,7 @@ function AppInner() {
                 }
             });
 
-            if (currentPlayer && !showChatRef.current && !isWastedRef.current && !showFishingRef.current) {
+            if (currentPlayer && !showChatRef.current && !isWastedRef.current && !showFishingRef.current && !showMangroveRef.current && !showSakaTatalRef.current) {
                 let nearestDist = Infinity;
                 let nearestNpc: any = null;
                 k.get("npc").forEach((npc) => {
@@ -1505,10 +2234,11 @@ function AppInner() {
                 let scaleW = 1;
                 let scaleH = 1;
                 const currentTagIds = new Set<string>();
+                const suryaIconUrl = getAssetUrl("surya");
 
-                const updateTag = (id: string, x: number, y: number, htmlStr: string) => {
+                const ensureTagEl = (id: string, x: number, y: number): HTMLDivElement => {
                     currentTagIds.add(id);
-                    let el = document.getElementById(id);
+                    let el = document.getElementById(id) as HTMLDivElement | null;
                     if (!el) {
                         el = document.createElement("div");
                         el.id = id;
@@ -1518,11 +2248,40 @@ function AppInner() {
                         el.style.willChange = "transform";
                         floatingTagsRef.current!.appendChild(el);
                     }
-                    if (el.dataset.html !== htmlStr) {
-                        el.innerHTML = htmlStr;
-                        el.dataset.html = htmlStr;
-                    }
                     el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+                    return el;
+                };
+
+                const appendMedals = (container: HTMLElement, hasSurya: boolean, hasCortisol: boolean) => {
+                    if (hasSurya) {
+                        const img = document.createElement("img");
+                        img.src = suryaIconUrl;
+                        img.alt = "Surya Majapahit";
+                        img.className = "w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(250,204,21,0.8)] ml-1";
+                        container.appendChild(img);
+                    }
+                    if (hasCortisol) {
+                        const img = document.createElement("img");
+                        img.src = "/assets/medal-lowcortisol.jpg";
+                        img.alt = "Low Cortisol Medal";
+                        img.className = "w-8 h-8 rounded-full object-contain drop-shadow-[0_0_8px_rgba(55,148,110,0.8)] ml-1";
+                        container.appendChild(img);
+                    }
+                };
+
+                const buildEmoteBubble = (emoji: string, label: string, borderClass: string, labelClass: string) => {
+                    const wrap = document.createElement("div");
+                    wrap.className = "mb-1.5 flex justify-center";
+                    const inner = document.createElement("div");
+                    inner.className = `px-2.5 py-1 bg-[#1A1C2C]/95 border-2 ${borderClass} shadow-md text-lg leading-none flex items-center gap-1 whitespace-nowrap`;
+                    const eSpan = document.createElement("span");
+                    eSpan.textContent = emoji;
+                    const lSpan = document.createElement("span");
+                    lSpan.className = `text-[10px] font-mono ${labelClass}`;
+                    lSpan.textContent = label;
+                    inner.append(eSpan, lSpan);
+                    wrap.appendChild(inner);
+                    return wrap;
                 };
 
                 if (canvasRef.current) {
@@ -1532,8 +2291,8 @@ function AppInner() {
                     scaleW = rect.width / k.width();
                     scaleH = rect.height / k.height();
                 }
-                
-                // Player Tag
+
+                // Player Tag (safe DOM nodes — no innerHTML)
                 if (currentPlayer) {
                     const screenPos = k.toScreen(currentPlayer.pos);
                     const cssX = offsetX + screenPos.x * scaleW;
@@ -1542,103 +2301,183 @@ function AppInner() {
                     const hasCompletedAll = hasSurya || (inventoryRef.current.filter(i => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length >= 4) || appStateRef.current === "victory";
                     const isAfk = currentPlayer.afkTimer > 30 && hasCompletedAll;
                     const hasCortisol = completedNpcsRef.current.includes("tikar");
-                    let medalHtml = "";
-                    if (hasSurya) medalHtml += `<img src="data:image/svg+xml;base64,${btoa('<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><g transform="translate(32,32)"><polygon points="0,-28 6,-10 28,0 6,10 0,28 -6,10 -28,0 -6,-10" fill="#ffd700" /><polygon points="0,-20 5,-7 20,0 5,7 0,20 -5,7 -20,0 -5,-7" fill="#ffa500" transform="rotate(45)" /><circle cx="0" cy="0" r="10" fill="#ff8c00" /><circle cx="0" cy="0" r="5" fill="#ffd700" /></g></svg>')}" class="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(250,204,21,0.8)] ml-1" />`;
-                    if (hasCortisol) medalHtml += `<img src="/assets/medal-lowcortisol.jpg" class="w-8 h-8 rounded-full object-contain drop-shadow-[0_0_8px_rgba(55,148,110,0.8)] ml-1" />`;
-                    
-                    let levelStr = getPlayerLevelText(inventoryRef.current, completedNpcsRef.current);
+                    const levelStr = getPlayerLevelText(inventoryRef.current, completedNpcsRef.current);
+                    const levelColor = getPlayerLevelColor(inventoryRef.current, completedNpcsRef.current);
 
-                    const htmlContent = `
-                        <div class="group">
-                            <div class="transform transition-transform group-hover:-translate-y-1">
-                                <div class="flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-1.5 rounded-md border border-white/10 shadow-lg">
-                                    <span class="font-mono font-bold text-[10px] text-white drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap flex items-center">
-                                        ${playerName}${medalHtml}
-                                    </span>
-                                </div>
-                            </div>
-                            ${isAfk ? `
-                            <div class="absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap">
-                                <span class="font-bold text-emerald-500 drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[12px]">
-                                    Low Cortisol Mode: Aktif 🧘‍♂️
-                                </span>
-                            </div>
-                            ` : `
-                            <div class="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap">
-                                <span class="font-bold drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[10px] ${getPlayerLevelColor(inventoryRef.current, completedNpcsRef.current)}">
-                                    ${levelStr}
-                                </span>
-                            </div>
-                            `}
-                        </div>
-                    `;
-                    updateTag("tag_local_player", cssX, cssY - 50, htmlContent);
+                    const nowMs = Date.now();
+                    const localEmote = activeEmotesRef.current["local"];
+                    const emoteDef = localEmote && localEmote.expiresAt > nowMs ? EMOTE_BY_ID[localEmote.emoteId] : null;
+                    const safeName = sanitizePlayerName(playerName);
+                    const signature = `L|${safeName}|${hasSurya ? 1 : 0}|${hasCortisol ? 1 : 0}|${isAfk ? 1 : 0}|${levelStr}|${emoteDef ? emoteDef.id : ""}`;
+
+                    const el = ensureTagEl("tag_local_player", cssX, cssY - 50);
+                    if (el.dataset.sig !== signature) {
+                        el.dataset.sig = signature;
+                        const group = document.createElement("div");
+                        group.className = "group";
+
+                        if (emoteDef) {
+                            group.appendChild(buildEmoteBubble(emoteDef.emoji, emoteDef.label, "border-[#ffb77d]", "text-[#ffb77d]"));
+                        }
+
+                        const lift = document.createElement("div");
+                        lift.className = "transform transition-transform group-hover:-translate-y-1";
+                        const pill = document.createElement("div");
+                        pill.className = "flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-1.5 rounded-md border border-white/10 shadow-lg";
+                        const nameSpan = document.createElement("span");
+                        nameSpan.className = "font-mono font-bold text-[10px] text-white drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap flex items-center";
+                        nameSpan.textContent = safeName;
+                        appendMedals(nameSpan, hasSurya, hasCortisol);
+                        pill.appendChild(nameSpan);
+                        lift.appendChild(pill);
+                        group.appendChild(lift);
+
+                        const sub = document.createElement("div");
+                        sub.className = isAfk
+                            ? "absolute -bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap"
+                            : "absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap";
+                        const subSpan = document.createElement("span");
+                        if (isAfk) {
+                            subSpan.className = "font-bold text-emerald-500 drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[12px]";
+                            subSpan.textContent = "Low Cortisol Mode: Aktif 🧘‍♂️";
+                        } else {
+                            subSpan.className = `font-bold drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[10px] ${levelColor}`;
+                            subSpan.textContent = levelStr;
+                        }
+                        sub.appendChild(subSpan);
+                        group.appendChild(sub);
+
+                        el.replaceChildren(group);
+                    }
                 }
 
-                // Remote Players Tags
+                // Remote Players Tags (safe DOM nodes — prevents multiplayer XSS)
+                const nowRemoteMs = Date.now();
                 Object.values(remotePlayersRef.current).forEach((rp: any) => {
                     if (rp.appState === appStateRef.current) {
                         const screenPos = k.toScreen(k.vec2(rp.x, rp.y));
                         const cssX = offsetX + screenPos.x * scaleW;
                         const cssY = offsetY + screenPos.y * scaleH;
                         if (screenPos.x > -100 && screenPos.x < k.width() + 100 && screenPos.y > -100 && screenPos.y < k.height() + 100) {
-                            const hasSurya = rp.inventory?.includes("Surya Majapahit");
-                            const hasCortisol = rp.completedNpcs?.includes("tikar");
-                            let medalHtml = "";
-                            if (hasSurya) medalHtml += `<img src="data:image/svg+xml;base64,${btoa('<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><g transform="translate(32,32)"><polygon points="0,-28 6,-10 28,0 6,10 0,28 -6,10 -28,0 -6,-10" fill="#ffd700" /><polygon points="0,-20 5,-7 20,0 5,7 0,20 -5,7 -20,0 -5,-7" fill="#ffa500" transform="rotate(45)" /><circle cx="0" cy="0" r="10" fill="#ff8c00" /><circle cx="0" cy="0" r="5" fill="#ffd700" /></g></svg>')}" class="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(250,204,21,0.8)] ml-1" />`;
-                            if (hasCortisol) medalHtml += `<img src="/assets/medal-lowcortisol.jpg" class="w-8 h-8 rounded-full object-contain drop-shadow-[0_0_8px_rgba(55,148,110,0.8)] ml-1" />`;
-                            
-                            let levelStr = getPlayerLevelText(rp.inventory || [], rp.completedNpcs || []);
-                            
-                            const htmlContent = `
-                                <div class="group">
-                                    <div class="transform transition-transform group-hover:-translate-y-1">
-                                        <div class="flex items-center justify-center bg-blue-900/60 backdrop-blur-sm px-4 py-1.5 rounded-md border border-blue-500/30 shadow-lg">
-                                            ${rp.avatar ? `<img src="${rp.avatar}" class="w-6 h-6 rounded-sm border border-white/50 mr-2" />` : ''}
-                                            <span class="font-mono font-bold text-[10px] text-blue-100 drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap flex items-center">
-                                                ${rp.name || "Pemain Lain"}${medalHtml}
-                                            </span>
-                                        </div>
-                                    </div>
-                                    <div class="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap">
-                                        <span class="font-bold drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[10px] ${getPlayerLevelColor(rp.inventory || [], rp.completedNpcs || [])}">
-                                            ${levelStr}
-                                        </span>
-                                    </div>
-                                </div>
-                            `;
-                            updateTag(`tag_remote_${rp.id}`, cssX, cssY - 50, htmlContent);
+                            const hasSurya = Boolean(rp.inventory?.includes("Surya Majapahit"));
+                            const hasCortisol = Boolean(rp.completedNpcs?.includes("tikar"));
+                            const safeName = sanitizePlayerName(rp.name, "Pemain Lain");
+                            const safeAvatar = sanitizeAvatarUrl(rp.avatar);
+                            const levelStr = getPlayerLevelText(rp.inventory || [], rp.completedNpcs || []);
+                            const levelColor = getPlayerLevelColor(rp.inventory || [], rp.completedNpcs || []);
+                            const remoteEmote = activeEmotesRef.current[rp.id];
+                            const remoteEmoteDef = remoteEmote && remoteEmote.expiresAt > nowRemoteMs ? EMOTE_BY_ID[remoteEmote.emoteId] : null;
+                            const signature = `R|${safeName}|${safeAvatar}|${hasSurya ? 1 : 0}|${hasCortisol ? 1 : 0}|${levelStr}|${remoteEmoteDef ? remoteEmoteDef.id : ""}`;
+
+                            const el = ensureTagEl(`tag_remote_${rp.id}`, cssX, cssY - 50);
+                            if (el.dataset.sig !== signature) {
+                                el.dataset.sig = signature;
+                                const group = document.createElement("div");
+                                group.className = "group";
+
+                                if (remoteEmoteDef) {
+                                    group.appendChild(buildEmoteBubble(remoteEmoteDef.emoji, remoteEmoteDef.label, "border-blue-400", "text-blue-200"));
+                                }
+
+                                const lift = document.createElement("div");
+                                lift.className = "transform transition-transform group-hover:-translate-y-1";
+                                const pill = document.createElement("div");
+                                pill.className = "flex items-center justify-center bg-blue-900/60 backdrop-blur-sm px-4 py-1.5 rounded-md border border-blue-500/30 shadow-lg";
+                                if (safeAvatar) {
+                                    const avImg = document.createElement("img");
+                                    avImg.src = safeAvatar;
+                                    avImg.alt = safeName;
+                                    avImg.referrerPolicy = "no-referrer";
+                                    avImg.className = "w-6 h-6 rounded-sm border border-white/50 mr-2";
+                                    pill.appendChild(avImg);
+                                }
+                                const nameSpan = document.createElement("span");
+                                nameSpan.className = "font-mono font-bold text-[10px] text-blue-100 drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap flex items-center";
+                                nameSpan.textContent = safeName;
+                                appendMedals(nameSpan, hasSurya, hasCortisol);
+                                pill.appendChild(nameSpan);
+                                lift.appendChild(pill);
+                                group.appendChild(lift);
+
+                                const sub = document.createElement("div");
+                                sub.className = "absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap";
+                                const subSpan = document.createElement("span");
+                                subSpan.className = `font-bold drop-shadow-[2px_2px_0px_rgba(0,0,0,1)] text-[10px] ${levelColor}`;
+                                subSpan.textContent = levelStr;
+                                sub.appendChild(subSpan);
+                                group.appendChild(sub);
+
+                                el.replaceChildren(group);
+                            }
                         }
                     }
                 });
 
-                // NPC Tags
+                // NPC Tags + Floating Quest Badges (! / ? / checkmark) (safe DOM nodes)
                 k.get("npc").forEach(npc => {
                     if (npc.npcId === "tikar") return;
                     const screenPos = k.toScreen(npc.pos);
                     const cssX = offsetX + screenPos.x * scaleW;
                     const cssY = offsetY + screenPos.y * scaleH;
                     if (screenPos.x > -100 && screenPos.x < k.width() + 100 && screenPos.y > -100 && screenPos.y < k.height() + 100) {
-                        const isCompleted = completedNpcsRef.current.includes(npc.npcId);
-                        const htmlContent = `
-                            <div class="group">
-                                <div class="transform transition-transform group-hover:-translate-y-1">
-                                    <div class="flex items-center justify-center bg-black/60 backdrop-blur-sm px-4 py-1.5 rounded-md border border-[#ddc1ae]/30 shadow-lg">
-                                        <span class="font-mono font-bold text-[10px] text-[#ffb77d] drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap">
-                                            ${npc.npcName || npc.npcId}
-                                        </span>
-                                    </div>
-                                </div>
-                                ${isCompleted ? `
-                                <div class="absolute -bottom-5 left-1/2 -translate-x-1/2 whitespace-nowrap mt-1 pointer-events-none">
-                                    <span class="font-bold drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] text-[8px] text-emerald-400 bg-black/40 px-1.5 py-0.5 rounded border border-emerald-900">
-                                        Terimakasih sudah menyelesaikan quest ini
-                                    </span>
-                                </div>
-                                ` : ''}
-                            </div>
-                        `;
-                        updateTag(`tag_npc_${npc.npcId}`, cssX, cssY - 60, htmlContent);
+                        const completedFlag =
+                            npc.npcId === "pengukir_jepara"
+                                ? "jepara_quiz"
+                                : npc.npcId === "syahbandar_tuban"
+                                    ? "tuban_quiz"
+                                    : npc.npcId;
+                        const isCompleted = completedNpcsRef.current.includes(completedFlag);
+                        const isPrimaryTarget = !isCompleted && currentQuestIdRef.current === npc.npcId;
+                        const isSideNpc = ["kakek_rawa", "mancing", "kangchill", "juru_mudi", "kembali_dermaga"].includes(npc.npcId);
+                        const badgeKind = isPrimaryTarget ? "primary" : (!isCompleted && isSideNpc ? "side" : (isCompleted ? "done" : "none"));
+                        const npcLabel = String(npc.npcName || npc.npcId);
+                        const signature = `N|${npcLabel}|${badgeKind}`;
+
+                        const el = ensureTagEl(`tag_npc_${npc.npcId}`, cssX, cssY - 64);
+                        if (el.dataset.sig !== signature) {
+                            el.dataset.sig = signature;
+                            const group = document.createElement("div");
+                            group.className = "group flex flex-col items-center";
+
+                            if (badgeKind === "primary") {
+                                const bw = document.createElement("div");
+                                bw.className = "flex justify-center mb-1 animate-bounce";
+                                const bs = document.createElement("span");
+                                bs.className = "w-6 h-6 rounded-full bg-[#e9c400] border-2 border-[#623200] text-[#1A1C2C] font-black text-sm flex items-center justify-center shadow-[0_2px_8px_rgba(233,196,0,0.8)]";
+                                bs.textContent = "!";
+                                bw.appendChild(bs);
+                                group.appendChild(bw);
+                            } else if (badgeKind === "side") {
+                                const bw = document.createElement("div");
+                                bw.className = "flex justify-center mb-1";
+                                const bs = document.createElement("span");
+                                bs.className = "w-5 h-5 rounded-full bg-amber-500/90 border-2 border-[#623200] text-[#1A1C2C] font-black text-xs flex items-center justify-center shadow-md";
+                                bs.textContent = "?";
+                                bw.appendChild(bs);
+                                group.appendChild(bw);
+                            } else if (badgeKind === "done") {
+                                const bw = document.createElement("div");
+                                bw.className = "flex justify-center mb-1";
+                                const bs = document.createElement("span");
+                                bs.className = "w-5 h-5 rounded-full bg-[#37946E] border-2 border-emerald-200 text-white font-black text-[11px] flex items-center justify-center shadow-md";
+                                bs.textContent = "✓";
+                                bw.appendChild(bs);
+                                group.appendChild(bw);
+                            }
+
+                            const lift = document.createElement("div");
+                            lift.className = "transform transition-transform group-hover:-translate-y-1";
+                            const pill = document.createElement("div");
+                            pill.className = `flex items-center justify-center bg-[#1A1C2C]/80 backdrop-blur-sm px-3 py-1 rounded-md border ${isPrimaryTarget ? "border-[#e9c400]/80" : isCompleted ? "border-emerald-500/50" : "border-[#ddc1ae]/30"} shadow-lg`;
+                            const labelSpan = document.createElement("span");
+                            labelSpan.className = `font-mono font-bold text-[10px] ${isCompleted ? "text-emerald-300" : isPrimaryTarget ? "text-amber-300" : "text-[#ffb77d]"} drop-shadow-[1px_1px_0px_rgba(0,0,0,1)] tracking-widest whitespace-nowrap`;
+                            labelSpan.textContent = npcLabel;
+                            pill.appendChild(labelSpan);
+                            lift.appendChild(pill);
+                            group.appendChild(lift);
+
+                            el.replaceChildren(group);
+                        }
                     }
                 });
                 
@@ -1652,9 +2491,9 @@ function AppInner() {
         });
 
         currentPlayer.onUpdate(() => {
-            // Pause movement if in dialog, wasted, paused, or looking at quests/achievements/lore
-            if (isWastedRef.current || showChatRef.current || isPausedRef.current || showQuestLogRef.current || showFullInventoryRef.current || showAchievementRef.current || showLoreRef.current || showTutorialRef.current) {
-                return; 
+            // Pause movement if in dialog, mini-game, harbor, respawning, paused, or looking at overlays
+            if (isWastedRef.current || respawnBannerRef.current || showChatRef.current || isPausedRef.current || showQuestLogRef.current || showFullInventoryRef.current || showAchievementRef.current || showLoreRef.current || showTutorialRef.current || showFishingRef.current || showMangroveRef.current || showSakaTatalRef.current || showHarborRef.current || Boolean(sailingDestinationRef.current) || showMapRef.current || showLeaderboardRef.current) {
+                return;
             }
             
             const SPEED = 320; 
@@ -1670,23 +2509,23 @@ function AppInner() {
             if (k.isKeyDown("down") || k.isKeyDown("s") || m.down) { ny += SPEED; isMoving = true; }
 
             if (nx !== 0 && ny !== 0) {
-               // Normalize diagonal speed
                const length = Math.sqrt(nx * nx + ny * ny);
                nx = (nx / length) * SPEED;
                ny = (ny / length) * SPEED;
             }
 
             if (isMoving) {
+                playerFacingRef.current = { x: nx, y: ny };
                 currentPlayer.move(nx, ny);
                 stepTimer += k.dt();
                 if (stepTimer > 0.3) {
                     playSound.step();
                     stepTimer = 0;
                 }
-                if (socketRef.current) socketRef.current.emit("move", {x: currentPlayer.pos.x, y: currentPlayer.pos.y});
+                emitMoveRef.current(currentPlayer.pos.x, currentPlayer.pos.y);
                 currentPlayer.afkTimer = 0;
             } else {
-                stepTimer = 0.3; // ready to step immediately
+                stepTimer = 0.3;
                 currentPlayer.afkTimer += k.dt();
             }
 
@@ -1700,21 +2539,20 @@ function AppInner() {
                 const maxY = (k.center().y + mapHeight / 2) - 64;
                 currentPlayer.pos.x = Math.max(minX, Math.min(maxX, currentPlayer.pos.x));
                 currentPlayer.pos.y = Math.max(minY, Math.min(maxY, currentPlayer.pos.y));
-            } else if (appStateRef.current === "open_world") {
-                const mapWidth = 50 * 64;
-                const mapHeight = 30 * 64;
+            } else if (
+                appStateRef.current === "open_world" ||
+                appStateRef.current === "jepara" ||
+                appStateRef.current === "tuban"
+            ) {
+                const cfg = REGION_MAPS[appStateRef.current];
+                const mapWidth = cfg.width * 64;
+                const mapHeight = cfg.height * 64;
                 currentPlayer.pos.x = Math.max(64, Math.min(mapWidth - 64, currentPlayer.pos.x));
                 currentPlayer.pos.y = Math.max(64, Math.min(mapHeight - 64, currentPlayer.pos.y));
-            }
 
-            if (appStateRef.current === "open_world") {
-                const mapWidth = 50 * 64; 
-                const mapHeight = 30 * 64; 
-                const ZOOM_LEVEL = k.camScale().x; 
-                
+                const ZOOM_LEVEL = k.camScale().x;
                 let camX = currentPlayer.pos.x;
                 let camY = currentPlayer.pos.y;
-                
                 const hVisibleW = k.width() / 2 / ZOOM_LEVEL;
                 const hVisibleH = k.height() / 2 / ZOOM_LEVEL;
 
@@ -1738,72 +2576,74 @@ function AppInner() {
 
   // Watch for appState changes to switch scene without tearing down kaboom
   useEffect(() => {
-     if (kRef.current && (appState === "game" || appState === "open_world")) {
+     if (
+       kRef.current &&
+       (appState === "game" ||
+         appState === "open_world" ||
+         appState === "jepara" ||
+         appState === "tuban")
+     ) {
          kRef.current.go(appState);
      }
-  }, [appState]); 
+  }, [appState]);
 
-  // Watch for Map tracking
+  // Track live grid coordinates for the minimap and quest waypoint compass
   useEffect(() => {
-    if (showMap && kRef.current) {
-        const interval = setInterval(() => {
-            const players = kRef.current!.get("player");
-            if (players && players.length > 0) {
-                setPlayerGridPos({
-                    x: Math.round(players[0].pos.x / 64),
-                    y: Math.round(players[0].pos.y / 64)
-                });
-            }
-        }, 500);
-        return () => clearInterval(interval);
+    if (
+      (appState === "open_world" || appState === "jepara" || appState === "tuban") &&
+      kRef.current
+    ) {
+      const interval = setInterval(() => {
+        if (!kRef.current) return;
+        const players = kRef.current.get("player");
+        if (players && players.length > 0) {
+          const gx = Math.round(players[0].pos.x / TILE_SIZE);
+          const gy = Math.round(players[0].pos.y / TILE_SIZE);
+          setPlayerGridPos((prev) => (prev.x === gx && prev.y === gy ? prev : { x: gx, y: gy }));
+        }
+      }, 600);
+      return () => clearInterval(interval);
     }
-  }, [showMap]);
+  }, [appState, showMap]);
 
   // ==========================================
   // RENDERING UI
   // ==========================================
   if (authChecking || appState === "loading") {
       return (
-        <main className="bg-[#0f172a] text-white min-h-screen flex flex-col overflow-hidden relative items-center justify-center font-mono">
-          <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_150px_rgba(0,0,0,0.7)] z-10"></div>
-          <div className="absolute inset-0 -z-10 opacity-10 pointer-events-none">
-            <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuBxWBbngKDFjL-Hf2ALA-2mId6SNng2HGpyGGD88c1oWSQz2dmuKtuVL5aw7SQnSnQ4vAharI7czSs67vXeNUFr51nBlk_o-Wa_54g_u2KuF1xI8den1DKunlAIzvQqLIujzDsDMnaZp01ashfoFKvbtbikiWNZaADaRwh8nKPb_EyD4lYph_AOCNoeTLd0c2OA3L6IsQW_wvHa3udcNhoSFr5Ocm2fv7IMS45X9y_Wy-3qmVrqqdvGLLgVhXPZlZQOzn80gOWA4KI" 
-                 className="w-full h-full object-cover grayscale" alt="bg" />
-          </div>
-          <div className="z-20 text-center animate-pulse">
-             <h1 className="text-2xl mt-8 font-black tracking-[0.2em] text-[#ff8c00] drop-shadow-[0_2px_4px_rgba(0,0,0,1)] uppercase">
-                MEMUAT...
-             </h1>
+        <main className="bg-[#1A1C2C] text-white min-h-screen flex flex-col overflow-hidden relative items-center justify-center font-mono">
+          <img
+            src={demakHeroBackdrop}
+            alt="Panorama Kesultanan Demak"
+            className="absolute inset-0 w-full h-full object-cover opacity-35"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0d0f1a] via-[#1A1C2C]/70 to-[#0d0f1a]/80 pointer-events-none" />
+          <div className="z-20 flex flex-col items-center gap-4 text-center px-4">
+            <img
+              src={getAssetUrl("surya")}
+              alt="Surya Majapahit"
+              className="w-16 h-16 drop-shadow-[0_0_20px_rgba(255,183,125,0.65)] animate-[spin_8s_linear_infinite]"
+            />
+            <h1 className="text-xl sm:text-2xl font-black tracking-[0.22em] text-[#ffb77d] drop-shadow-[0_2px_4px_rgba(0,0,0,1)] uppercase animate-pulse">
+              Memuat Tanah Bintoro…
+            </h1>
           </div>
         </main>
-      )
+      );
   }
 
   if (appState === "intro") {
     return (
-      <main className="bg-[#0f172a] text-white min-h-screen flex flex-col overflow-hidden relative items-center justify-center font-mono">
-        <style dangerouslySetInnerHTML={{__html: `
-          div#root > main:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) { display: none !important; }
-          div#root > main:nth-of-type(1) > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1) { display: none !important; }
-        `}} />
-        {/* Map Scene CSS Background */}
-        <div className="absolute inset-0 z-0 bg-[#3e2723]/80">
-          <div className="absolute inset-0 bg-gradient-to-br from-[#4e342e] via-[#3e2723] to-[#1a100c] opacity-90" />
-          
-          {/* Simulated Water Area (Sepia Tones) */}
-          <div className="absolute bottom-0 right-0 w-[120%] sm:w-[80%] h-[40%] sm:h-[60%] bg-[#5d4037]/40 border-t-4 border-l-4 border-amber-800/30 rounded-tl-[100px] sm:rounded-tl-[300px] blur-[2px] shadow-[inset_0_0_50px_rgba(0,0,0,0.5)]">
-             <div className="absolute top-8 left-1/4 w-32 h-1 bg-amber-600/30 rounded-full blur-[1px]"></div>
-             <div className="absolute top-24 left-2/3 w-48 h-1 bg-amber-600/20 rounded-full blur-[1px]"></div>
-             <div className="absolute top-16 left-1/2 w-64 h-1.5 bg-amber-500/20 rounded-full blur-[2px]"></div>
-          </div>
-          
-          {/* Simulated Forest Area (Dark Olive) */}
-          <div className="absolute top-[-10%] left-[-10%] w-[60%] h-[60%] bg-[#1b5e20]/20 rounded-br-[400px] blur-[10px] border-b-8 border-r-8 border-green-950/40"></div>
-          <div className="absolute top-[20%] left-[10%] w-32 h-32 bg-[#2e7d32] rounded-full blur-[20px] opacity-40"></div>
-          <div className="absolute top-[10%] right-[20%] w-64 h-64 bg-[#1b5e20] rounded-full blur-[40px] opacity-50"></div>
-          <div className="absolute bottom-[30%] left-[5%] w-48 h-48 bg-[#33691e] rounded-full blur-[30px] opacity-40"></div>
-          
-          <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_200px_rgba(0,0,0,0.95)] z-10"></div>
+      <main className="intro-root bg-[#1A1C2C] text-white min-h-screen flex flex-col overflow-hidden relative items-center justify-center font-mono">
+        {/* Generated 16-bit Pixel Art Demak Hero Backdrop */}
+        <div className="absolute inset-0 z-0 overflow-hidden">
+          <img
+            src={demakHeroBackdrop}
+            alt="Panorama 16-bit Kesultanan Demak saat senja"
+            className="w-full h-full object-cover object-center"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#1A1C2C]/65 via-[#1A1C2C]/45 to-[#0d0f1a]/90" />
+          <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_180px_rgba(0,0,0,0.85)] z-10" />
         </div>
 
         {/* Top Right Tab - Mode Pengembaraan */}
@@ -1840,7 +2680,7 @@ function AppInner() {
 
               {/* Main Button */}
               <button onClick={handleAuth} 
-                      className="w-full relative group overflow-hidden bg-gradient-to-b from-amber-500 to-orange-600 rounded-xl border-2 border-orange-300/50 shadow-[0_6px_0_#9a3412,0_15px_20px_rgba(0,0,0,0.6)] active:shadow-[0_0px_0_#9a3412,0_0px_0_rgba(0,0,0,0.6)] active:translate-y-[6px] transition-all p-3 sm:p-5">
+                      className="w-full relative group overflow-hidden bg-gradient-to-b from-amber-500 to-orange-600 rounded-xl border-2 border-orange-300/50 shadow-[0_6px_0_#9a3412,0_15px_20px_rgba(0,0,0,0.6)] active:shadow-[0_0px_0_#9a3412,0_0px_0_rgba(0,0,0,0.6)] active:translate-y-[6px] transition-all p-3 sm:p-5 cursor-pointer">
                   {/* Textured overlay pattern */}
                   <div className="absolute inset-0 opacity-20 bg-[radial-gradient(#fff_1px,transparent_1px)] [background-size:4px_4px]" />
                   
@@ -1849,24 +2689,56 @@ function AppInner() {
                   
                   <div className="flex items-center justify-center gap-3 relative z-10 w-full">
                     <span className="text-white font-black text-xs sm:text-sm uppercase tracking-[0.2em] drop-shadow-[0_2px_2px_rgba(154,52,18,0.9)] max-w-full truncate">
-                      Mulai Pengembaraan (Login)
+                      Masuk dengan Google
                     </span>
                   </div>
               </button>
+
+              <button
+                type="button"
+                onClick={handlePlayAsGuest}
+                className="mt-3 w-full py-2.5 px-4 bg-[#272939] hover:bg-[#323445] border-2 border-[#564334] rounded-xl text-xs font-bold uppercase tracking-widest text-[#ddc1ae] hover:text-white transition-colors cursor-pointer"
+              >
+                Main sebagai Tamu (Lokal)
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.click();
+                  setShowLeaderboard(true);
+                }}
+                className="mt-2.5 w-full py-2 px-4 bg-transparent hover:bg-white/5 border border-[#564334]/70 rounded-xl text-[11px] font-bold uppercase tracking-widest text-[#ffb77d] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[15px]">trophy</span>
+                Lihat Klasemen
+              </button>
+
+              {authNotice && (
+                <div className="mt-4 w-full bg-red-950/60 border border-red-400/50 rounded-lg p-3 text-left space-y-2">
+                  <p className="text-[11px] text-red-100 leading-relaxed font-sans">
+                    {authNotice.message}
+                  </p>
+                  {authNotice.offerRedirect && (
+                    <button
+                      type="button"
+                      onClick={handleAuthRedirect}
+                      className="px-3 py-1.5 bg-orange-600 hover:bg-orange-500 text-white text-[10px] font-bold uppercase tracking-wider rounded cursor-pointer"
+                    >
+                      Coba Login Redirect
+                    </button>
+                  )}
+                </div>
+              )}
               
               <p className="mt-4 text-center text-[10px] sm:text-xs text-orange-200/90 font-sans px-4 py-2 bg-orange-900/30 rounded-lg border border-orange-500/20 leading-relaxed">
-                 <b>Pemberitahuan:</b> Ekspedisi ini mewajibkan Anda untuk <b>Login Google</b> semata-mata agar sistem dapat <b>menyimpan progres petualangan</b> Anda dengan aman dan menempatkan prestasi Anda di dalam <b>Klasemen Pembangunan (Leaderboard)</b>. 
-              </p>
-
-              <p className="mt-4 text-center text-[10px] sm:text-xs text-slate-400 font-mono flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-2 leading-snug">
-                 <span className="material-symbols-outlined text-[14px]">info</span>
-                 <span className="opacity-80">Jika login gagal/tertutup, klik ikon <b>↗️ (Open in new tab)</b> di pojok kanan atas layar.</span>
+                 <b>Info:</b> <b>Login Google</b> dipakai untuk menyimpan progres ke cloud dan masuk <b>Klasemen</b>. Mode <b>Tamu</b> menyimpan progres sementara di browser lokal saja.
               </p>
 
               {/* Legal & Kebijakan Link */}
               <button 
                 onClick={() => setShowLegal(true)}
-                className="mt-6 w-full text-center text-[10px] text-slate-500 hover:text-orange-400 transition-colors uppercase tracking-[0.2em] font-bold flex items-center justify-center gap-2"
+                className="mt-5 w-full text-center text-[10px] text-slate-500 hover:text-orange-400 transition-colors uppercase tracking-[0.2em] font-bold flex items-center justify-center gap-2 cursor-pointer"
               >
                  <span className="material-symbols-outlined text-[12px]">subject</span>
                  Legal & Kebijakan
@@ -1875,6 +2747,7 @@ function AppInner() {
         </div>
 
         {showLegal && <LegalModal onClose={() => setShowLegal(false)} />}
+        {showLeaderboard && <LeaderboardModal onClose={() => setShowLeaderboard(false)} currentUserId={currentUser?.uid} />}
       </main>
     );
   }
@@ -1884,7 +2757,12 @@ function AppInner() {
       <main className="bg-[#0f172a] text-white min-h-screen flex flex-col items-center justify-center p-8 relative font-mono">
         <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_150px_rgba(0,0,0,0.7)] z-10"></div>
         <div className="w-full max-w-lg bg-white/10 backdrop-blur-2xl rounded-3xl border border-white/20 p-8 shadow-2xl z-20">
-            <div className="space-y-8">
+            <div className="space-y-6">
+                {isGuest && (
+                  <div className="bg-amber-950/60 border border-amber-400/50 rounded-xl px-4 py-2.5 text-xs text-amber-200 font-sans">
+                    <b>Mode Tamu:</b> Progres tidak disimpan ke cloud atau Klasemen.
+                  </div>
+                )}
                 <form onSubmit={masukGame}>
                     <div className="space-y-4 mb-6">
                         <label className="block text-sm font-bold text-slate-400 uppercase tracking-widest">Nama Pengembara</label>
@@ -1896,25 +2774,35 @@ function AppInner() {
                         {playerNameError && <p className="text-red-500 font-bold text-sm mt-2">{playerNameError}</p>}
                     </div>
                     <div className="space-y-4 mb-8">
-                        <label className="block text-sm font-bold text-slate-400 uppercase tracking-widest">Unggah Avatar</label>
+                        <label className="block text-sm font-bold text-slate-400 uppercase tracking-widest">Unggah Avatar (PNG/JPG/WEBP, maks 2 MB)</label>
                         <div className="relative flex items-center justify-between p-4 bg-white/5 hover:bg-white/10 border border-dashed border-white/20 rounded-xl cursor-pointer transition-all shadow-inner overflow-hidden">
-                            <input type="file" accept="image/*" required={!playerAvatar} onChange={handleImageUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20" title="Klik untuk mengunggah avatar" />
+                            <input type="file" accept="image/png,image/jpeg,image/webp" required={!playerAvatar} onChange={handleImageUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-20" title="Klik untuk mengunggah avatar" />
                             <div className="flex items-center gap-3 z-10 pointer-events-none">
                                 <span className="material-symbols-outlined text-slate-400">upload</span>
                                 <span className="text-slate-400 text-sm font-bold uppercase tracking-widest">{playerAvatar ? 'Ubah Avatar' : 'Pilih Gambar...'}</span>
                             </div>
-                            {playerAvatar && <img src={playerAvatar} className="w-16 h-16 border-2 border-white shadow-lg rounded-sm object-cover relative z-10 pointer-events-none" />}
+                            {isSafeAvatarUrl(playerAvatar) && <img src={playerAvatar} alt="Preview Avatar" className="w-16 h-16 border-2 border-white shadow-lg rounded-sm object-cover relative z-10 pointer-events-none" />}
                         </div>
+                        {avatarError && <p className="text-red-400 font-bold text-xs mt-1">{avatarError}</p>}
                     </div>
-                    <button type="submit" className="w-full bg-orange-500 hover:bg-orange-600 rounded-full border-4 border-orange-400 shadow-2xl py-4 flex items-center justify-center text-white font-black text-lg active:scale-95 transition-transform uppercase tracking-widest">
-                        Siap Melangkah
+                    <button type="submit" disabled={isSubmittingSetup} className="w-full bg-orange-500 hover:bg-orange-600 disabled:opacity-60 disabled:cursor-wait rounded-full border-4 border-orange-400 shadow-2xl py-4 flex items-center justify-center text-white font-black text-lg active:scale-95 transition-transform uppercase tracking-widest cursor-pointer">
+                        {isSubmittingSetup ? "Menyimpan..." : "Siap Melangkah"}
                     </button>
+                    {isGuest && (
+                      <button
+                        type="button"
+                        onClick={handleLogout}
+                        className="mt-3 w-full py-2 text-xs text-slate-300 hover:text-white uppercase tracking-widest font-bold cursor-pointer"
+                      >
+                        Kembali ke Beranda
+                      </button>
+                    )}
                     
                     <div className="mt-6 flex justify-center">
                        <button 
                          type="button"
                          onClick={() => setShowLegal(true)}
-                         className="text-[10px] text-slate-500 hover:text-orange-400 transition-colors uppercase tracking-[0.2em] font-bold flex items-center gap-2"
+                         className="text-[10px] text-slate-500 hover:text-orange-400 transition-colors uppercase tracking-[0.2em] font-bold flex items-center gap-2 cursor-pointer"
                        >
                           <span className="material-symbols-outlined text-[12px]">subject</span>
                           Legal & Kebijakan
@@ -1929,61 +2817,17 @@ function AppInner() {
   }
 
   if (appState === "victory") {
-      return (
-        <main className="bg-black text-white min-h-screen flex flex-col items-center justify-center p-8 relative font-mono overflow-hidden">
-          {/* Deep red/gold radial background */}
-          <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-amber-900/40 via-black to-black z-0 pointer-events-none"></div>
-          
-          <div className="absolute inset-0 bg-[url('data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iNDAiIGhlaWdodD0iNDAiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+PGNpcmNsZSBjeD0iMjAiIGN5PSIyMCIgcj0iMSIgZmlsbD0icmdiYSgyNTUsMjE1LDAsMC4xKSIvPjwvc3ZnPg==')] opacity-50 z-0 pointer-events-none animate-[pulse_4s_linear_infinite]"></div>
-
-          <div className="z-20 text-center bg-black/60 backdrop-blur-md rounded-3xl border border-amber-500/30 p-12 shadow-[0_0_60px_rgba(217,119,6,0.3)] max-w-3xl relative pointer-events-auto">
-            <button 
-                onClick={() => { playSound.click(); changeAppState("open_world"); }}
-                className="absolute top-4 right-4 w-10 h-10 flex items-center justify-center rounded-full bg-white/5 hover:bg-red-500/20 text-white/50 hover:text-red-400 border border-white/10 hover:border-red-500/50 transition-all group"
-            >
-                <span className="material-symbols-outlined group-hover:rotate-90 transition-transform duration-300">close</span>
-            </button>
-
-            <h1 className="text-5xl md:text-7xl font-black tracking-[0.3em] text-transparent bg-clip-text bg-gradient-to-b from-yellow-300 to-amber-600 drop-shadow-[0_0_15px_rgba(245,158,11,0.5)] uppercase mb-6 leading-tight select-none">KEMENANGAN</h1>
-            
-            <div className="relative w-48 h-48 mx-auto my-8 flex items-center justify-center">
-                {/* Outer spinning aura */}
-                <div className="absolute inset-0 rounded-full border-2 border-dashed border-amber-500/40 animate-[spin_10s_linear_infinite]"></div>
-                <div className="absolute inset-2 rounded-full border border-dotted border-yellow-300/30 animate-[spin_15s_linear_infinite_reverse]"></div>
-                
-                {/* Glowing center */}
-                <div className="absolute inset-8 rounded-full bg-amber-500/20 blur-xl animate-pulse"></div>
-                
-                {/* Surya Majapahit SVG */}
-                <svg className="w-32 h-32 text-yellow-400 drop-shadow-[0_0_20px_rgba(250,204,21,0.8)] z-10" viewBox="0 0 64 64" fill="currentColor">
-                    <g transform="translate(32,32)">
-                        <polygon points="0,-28 6,-10 28,0 6,10 0,28 -6,10 -28,0 -6,-10" fill="#ffd700" />
-                        <polygon points="0,-20 5,-7 20,0 5,7 0,20 -5,7 -20,0 -5,-7" fill="#ffa500" transform="rotate(45)" />
-                        <circle cx="0" cy="0" r="10" fill="#ff8c00" />
-                        <circle cx="0" cy="0" r="5" fill="#ffd700" />
-                    </g>
-                </svg>
-            </div>
-
-            <p className="text-xl md:text-2xl mb-8 leading-relaxed text-slate-200 font-serif font-light">
-               Luar biasa, pengembara <b className="text-amber-400 font-mono tracking-widest">{playerName}</b>!
-               <br/><br/>
-               Masjid Agung Demak berhasil dibangun dengan megah berkat wawasan dan kegigihanmu mengumpulkan pusaka: <span className="text-amber-300 transform scale-110">Surya Majapahit</span>.
-            </p>
-            
-            <p className="text-xs text-amber-500/80 tracking-widest uppercase font-bold mt-4 select-none">
-                ~ Surya Majapahit kini bersinar di Tanah Bintoro ~
-            </p>
-
-            <button 
-                onClick={() => { playSound.click(); changeAppState("open_world"); }}
-                className="mt-10 px-8 py-4 bg-gradient-to-r from-amber-700 to-yellow-600 rounded-full font-black text-sm md:text-base uppercase tracking-[0.2em] text-white shadow-[0_0_30px_rgba(217,119,6,0.5)] hover:scale-105 hover:shadow-[0_0_50px_rgba(217,119,6,0.8)] border border-amber-400/50 transition-all active:scale-95"
-            >
-                Lanjutkan Penjelajahan
-            </button>
-          </div>
-        </main>
-      )
+    return (
+      <VictoryScreen
+        playerName={playerName}
+        playTimeSeconds={playTimeSeconds}
+        completedQuestsCount={QUESTS.filter((q) => q.completed).length}
+        totalQuestsCount={QUESTS.length}
+        inventoryCount={inventory.length}
+        rankLabel={getPlayerLevelText(inventory, completedNpcs)}
+        onContinue={() => changeAppState("open_world")}
+      />
+    );
   }
 
   return (
@@ -1995,13 +2839,6 @@ function AppInner() {
             <div className="w-full h-full opacity-30 bg-[radial-gradient(#f97316_1px,transparent_1px)] [background-size:8px_8px]"></div>
             <span className="absolute material-symbols-outlined text-orange-400 text-3xl md:text-5xl drop-shadow-md">screen_rotation</span>
         </div>
-        <style dangerouslySetInnerHTML={{__html: `
-          @keyframes rotateDevice {
-            0%, 15% { transform: rotate(0deg) scale(1); }
-            45%, 55% { transform: rotate(-90deg) scale(1.1); }
-            85%, 100% { transform: rotate(0deg) scale(1); }
-          }
-        `}} />
         <h2 className="text-orange-500 font-bold text-lg md:text-2xl uppercase tracking-widest leading-relaxed drop-shadow-[0_2px_10px_rgba(249,115,22,0.8)]">
             Putar Perangkatmu<br/>
             <span className="text-sm md:text-base text-orange-200/80">ke Mode Horizontal (Lanskap)</span>
@@ -2022,16 +2859,14 @@ function AppInner() {
       <div ref={floatingTagsRef} className="fixed inset-0 z-10 pointer-events-none overflow-hidden"></div>
       
       {/* SIDE NAVIGATION TOGGLE */}
-      {appState !== "intro" && appState !== "setup" && (
-        <button
-          onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-          className={`fixed top-24 z-50 p-2 bg-[#181a2a]/90 border-2 border-[#564334] rounded-r-lg text-[#ffb77d] hover:text-white transition-all hidden md:block backdrop-blur-sm pointer-events-auto ${isSidebarOpen ? 'left-64 hidden' : 'left-0'}`}
-        >
-          <span className="material-symbols-outlined">
-            {isSidebarOpen ? 'chevron_left' : 'chevron_right'}
-          </span>
-        </button>
-      )}
+      <button
+        onClick={() => setIsSidebarOpen(!isSidebarOpen)}
+        className={`fixed top-24 z-50 p-2 bg-[#181a2a]/90 border-2 border-[#564334] rounded-r-lg text-[#ffb77d] hover:text-white transition-all hidden md:block backdrop-blur-sm pointer-events-auto ${isSidebarOpen ? 'left-64 hidden' : 'left-0'}`}
+      >
+        <span className="material-symbols-outlined">
+          {isSidebarOpen ? 'chevron_left' : 'chevron_right'}
+        </span>
+      </button>
 
       {/* SIDE NAVIGATION */}
       <aside className={`fixed left-0 top-0 h-full flex flex-col p-4 z-40 bg-[#181a2a]/90 backdrop-blur-sm border-r-4 border-[#564334] w-64 pt-24 hidden md:flex font-mono pointer-events-auto transition-transform duration-300 overflow-y-auto overflow-x-hidden ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
@@ -2094,11 +2929,12 @@ function AppInner() {
         </nav>
         <div className="mt-auto border-t-2 border-[#564334] pt-4">
           <button 
-            onClick={() => { setInventory([]); changeAppState("intro"); }} // simplified logout
-            className="flex items-center gap-3 text-[#ddc1ae] p-2 hover:bg-red-900/50 hover:text-red-400 w-full transition-colors"
+            type="button"
+            onClick={handleLogout}
+            className="flex items-center gap-3 text-[#ddc1ae] p-2 hover:bg-red-900/50 hover:text-red-400 w-full transition-colors cursor-pointer"
           >
             <span className="material-symbols-outlined">logout</span>
-            <span className="text-sm uppercase tracking-wider">Keluar</span>
+            <span className="text-sm uppercase tracking-wider">{isGuest ? "Keluar (Tamu)" : "Keluar"}</span>
           </button>
         </div>
       </aside>
@@ -2113,10 +2949,36 @@ function AppInner() {
                 {inventory.includes("Surya Majapahit") && <img src={`data:image/svg+xml;base64,${btoa('<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><g transform="translate(32,32)"><polygon points="0,-28 6,-10 28,0 6,10 0,28 -6,10 -28,0 -6,-10" fill="#ffd700" /><polygon points="0,-20 5,-7 20,0 5,7 0,20 -5,7 -20,0 -5,-7" fill="#ffa500" transform="rotate(45)" /><circle cx="0" cy="0" r="10" fill="#ff8c00" /><circle cx="0" cy="0" r="5" fill="#ffd700" /></g></svg>')}`} className="w-8 h-8 object-contain drop-shadow-[0_0_8px_rgba(250,204,21,0.8)]" />}
                 {completedNpcs.includes("tikar") && <img src="/assets/medal-lowcortisol.jpg" alt="Medal" className="w-8 h-8 object-contain rounded-full drop-shadow-[0_0_8px_rgba(55,148,110,0.8)]" />}
             </span>
-            <div className="flex items-center gap-1 bg-black/40 px-2 py-0.5 rounded border border-white/10 w-fit">
-                <span className="w-1.5 h-1.5 rounded-full bg-green-500 animate-pulse"></span>
-                <span className="material-symbols-outlined text-[12px] text-green-500">signal_cellular_alt</span>
-                <span className="text-[10px] font-mono text-green-400 font-bold">{networkPing} ms</span>
+            <div
+              className={`flex items-center gap-1.5 bg-black/50 px-2 py-0.5 rounded border w-fit tabular-nums ${
+                connectionStatus === "online"
+                  ? "border-emerald-500/35 text-emerald-300"
+                  : connectionStatus === "connecting"
+                    ? "border-amber-500/35 text-amber-300"
+                    : "border-red-500/35 text-red-300"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  connectionStatus === "online"
+                    ? "bg-emerald-400"
+                    : connectionStatus === "connecting"
+                      ? "bg-amber-400 animate-pulse"
+                      : "bg-red-400"
+                }`}
+              />
+              <span className="material-symbols-outlined text-[12px]">
+                {connectionStatus === "online" ? "signal_cellular_alt" : connectionStatus === "connecting" ? "sync" : "wifi_off"}
+              </span>
+              <span className="text-[10px] font-mono font-bold">
+                {connectionStatus === "online"
+                  ? pingMs !== null
+                    ? `Online · ${pingMs} ms · ${onlineCount} pemain`
+                    : `Online · ${onlineCount} pemain`
+                  : connectionStatus === "connecting"
+                    ? "Menghubungkan…"
+                    : "Offline"}
+              </span>
             </div>
           </div>
         </div>
@@ -2137,6 +2999,41 @@ function AppInner() {
                    style={{ width: `${(inventory.filter(i => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length >= 4 || inventory.includes("Surya Majapahit")) ? 100 : (inventory.filter(i => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length / 4) * 100}%` }}
                ></div>
             </div>
+          </div>
+        )}
+
+        {/* HP HEARTS & CAPTAIN HP BAR (Jepara & Tuban only — Demak stays 100% peaceful) */}
+        {isCombatRegion && !showChat && (
+          <div className="flex flex-col items-center flex-1 mx-2 md:mx-6 max-w-[260px] gap-1">
+            <div className="flex items-center gap-1 bg-black/65 px-2.5 py-1 border border-red-400/50">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span
+                  key={i}
+                  className={`text-xs md:text-sm leading-none ${
+                    i < playerHp ? "text-red-500" : "text-slate-600 opacity-50"
+                  }`}
+                >
+                  {i < playerHp ? "❤️" : "🖤"}
+                </span>
+              ))}
+              <span className="text-[10px] md:text-xs font-bold text-red-200 tabular-nums ml-1">
+                HP: {playerHp}/5
+              </span>
+            </div>
+            {bossStatus && (
+              <div className="w-full max-w-[220px]">
+                <div className="flex justify-between text-[9px] text-amber-300 font-bold uppercase tabular-nums">
+                  <span className="truncate">{bossStatus.name}</span>
+                  <span>{bossStatus.hp}/{bossStatus.maxHp}</span>
+                </div>
+                <div className="w-full h-2 bg-black/75 border border-red-500/70 overflow-hidden">
+                  <div
+                    className="h-full bg-red-600 transition-all duration-150"
+                    style={{ width: `${(bossStatus.hp / bossStatus.maxHp) * 100}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2196,7 +3093,7 @@ function AppInner() {
           </div>
 
           {/* AVATAR */}
-          {playerAvatar && (
+          {isSafeAvatarUrl(playerAvatar) && (
             <div 
                onClick={() => {
                    playSound.click();
@@ -2226,18 +3123,44 @@ function AppInner() {
         </div>
       </div>
 
-      {/* QUEST TRACKER HUD */}
-      {showQuestTracker && appState !== "intro" && appState !== "setup" && !showChat && !isWasted && !showQuestLog && !showLore && !showMap && !showFishing && (
+      {/* QUEST TRACKER HUD WITH COMPASS */}
+      {showQuestTracker && !showChat && !isWasted && !respawnBanner && !showQuestLog && !showLore && !showMap && !showFishing && !showMangrove && !showSakaTatal && !showHarbor && !sailingDestination && (
         <div className={`absolute top-24 ${isSidebarOpen ? 'md:left-72' : 'left-8'} z-20 pointer-events-auto transition-all duration-300 font-mono hidden sm:flex flex-col`}>
-          <div className="bg-[#181a2a]/80 backdrop-blur-md border border-[#564334] rounded-lg p-3 w-64 shadow-[4px_4px_0_0_rgba(0,0,0,0.5)]">
-            <div className="flex justify-between items-start mb-2">
-              <h3 className="text-[#ffb77d] text-[10px] md:text-xs font-bold uppercase tracking-widest leading-none drop-shadow-md">Tujuan Saat Ini</h3>
-              <button onClick={() => setShowQuestTracker(false)} className="text-[#ffb77d]/50 hover:text-[#ffb77d] -mt-1 -mr-1">
+          <div className="bg-[#181a2a]/85 backdrop-blur-md border-2 border-[#564334] p-3 w-64 shadow-[4px_4px_0_0_rgba(0,0,0,0.5)]">
+            <div className="flex justify-between items-start mb-1.5">
+              <h3 className="text-[#ffb77d] text-[10px] md:text-xs font-bold uppercase tracking-widest leading-none">Tujuan Saat Ini</h3>
+              <button type="button" onClick={() => setShowQuestTracker(false)} className="text-[#ffb77d]/60 hover:text-[#ffb77d] -mt-1 -mr-1 cursor-pointer">
                 <span className="material-symbols-outlined text-[14px]">close</span>
               </button>
             </div>
-            <p className="text-white text-[11px] md:text-sm leading-tight drop-shadow-md">{currentQuest.title}</p>
-            <p className="text-[#ddc1ae]/70 text-[9px] md:text-[10px] mt-1 leading-tight">{currentQuest.desc}</p>
+            <p className="text-white text-[11px] md:text-sm leading-tight font-bold">{currentQuest.title}</p>
+            <p className="text-[#ddc1ae]/80 text-[10px] mt-1 leading-tight">{currentQuest.desc}</p>
+            {(appState === "open_world" || appState === "jepara" || appState === "tuban") && !currentQuest.completed && (() => {
+              const regionNpcs = REGION_MAPS[appState].npcs;
+              const target = regionNpcs.find((n) => n.id === currentQuest.id);
+              if (!target) return null;
+              const dx = target.x - playerGridPos.x;
+              const dy = target.y - playerGridPos.y;
+              const dist = Math.round(Math.hypot(dx, dy));
+              let arrow = "•";
+              if (dist > 0) {
+                const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+                if (angle >= -22.5 && angle < 22.5) arrow = "→";
+                else if (angle >= 22.5 && angle < 67.5) arrow = "↘";
+                else if (angle >= 67.5 && angle < 112.5) arrow = "↓";
+                else if (angle >= 112.5 && angle < 157.5) arrow = "↙";
+                else if (angle >= -67.5 && angle < -22.5) arrow = "↗";
+                else if (angle >= -112.5 && angle < -67.5) arrow = "↑";
+                else if (angle >= -157.5 && angle < -112.5) arrow = "↖";
+                else arrow = "←";
+              }
+              return (
+                <div className="mt-2 pt-1.5 border-t border-[#564334]/60 flex items-center justify-between text-[11px] text-emerald-300 tabular-nums">
+                  <span>Arah: {arrow} {target.label}</span>
+                  <span>{dist} tile</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}
@@ -2248,13 +3171,40 @@ function AppInner() {
         </div>
       )}
 
-      {!showChat && !isWasted && (
-        <div className="absolute bottom-8 right-8 flex items-center gap-4 z-30 pointer-events-auto">
+      {!showChat && !isWasted && !respawnBanner && (
+        <div className="absolute bottom-4 right-4 sm:bottom-6 sm:right-6 md:bottom-8 md:right-8 flex items-end gap-2 sm:gap-3 z-30 pointer-events-auto">
+          {isCombatRegion && (
+            <>
+              <button
+                type="button"
+                onPointerDown={() => combatActionRef.current.dodge()}
+                className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 rounded-full border-2 md:border-4 shadow-xl flex flex-col items-center justify-center font-black text-[9px] sm:text-[10px] uppercase active:scale-90 transition-all cursor-pointer ${
+                  dodgeReady
+                    ? "bg-sky-700/90 hover:bg-sky-600 border-sky-300 text-sky-50"
+                    : "bg-slate-800/70 border-slate-500 text-slate-400 opacity-65"
+                }`}
+              >
+                <span className="material-symbols-outlined text-base sm:text-lg leading-none">
+                  directions_run
+                </span>
+                <span>HINDAR</span>
+              </button>
+              <button
+                type="button"
+                onPointerDown={() => combatActionRef.current.slash()}
+                className="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 bg-red-700/95 hover:bg-red-600 border-2 md:border-4 border-amber-300 rounded-full shadow-2xl flex flex-col items-center justify-center text-amber-50 font-black text-[10px] sm:text-xs uppercase active:scale-90 transition-transform cursor-pointer"
+              >
+                <span className="text-base sm:text-lg leading-none">🗡️</span>
+                <span>TEBAS</span>
+              </button>
+            </>
+          )}
           <div className="flex flex-col items-end">
-            {isNearNpc && <span className="text-[10px] text-orange-500 font-bold uppercase tracking-widest animate-pulse mb-2">Interaksi Tersedia</span>}
-            <button 
-              onPointerDown={openAction} 
-              className={`w-24 h-24 ${isNearNpc ? 'bg-orange-500 hover:bg-orange-600 border-orange-400' : 'bg-white/10 hover:bg-white/20 border-white/20 backdrop-blur-md opacity-50'} rounded-full border-8 shadow-2xl flex items-center justify-center text-white font-black text-xl active:scale-90 transition-transform uppercase`}
+            {isNearNpc && <span className="text-[9px] sm:text-[10px] text-orange-400 font-bold uppercase tracking-widest animate-pulse mb-1">Interaksi Tersedia</span>}
+            <button
+              type="button"
+              onPointerDown={openAction}
+              className={`w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 ${isNearNpc ? 'bg-orange-500 hover:bg-orange-600 border-orange-400' : 'bg-white/10 hover:bg-white/20 border-white/20 backdrop-blur-md opacity-60'} rounded-full border-4 md:border-8 shadow-2xl flex items-center justify-center text-white font-black text-sm sm:text-base md:text-xl active:scale-90 transition-transform uppercase cursor-pointer`}
             >
               AKSI
             </button>
@@ -2308,7 +3258,15 @@ function AppInner() {
                  );
               }
 
-              if (completedNpcs.includes(activeNpcId)) {
+              if (
+                completedNpcs.includes(
+                  activeNpcId === "pengukir_jepara"
+                    ? "jepara_quiz"
+                    : activeNpcId === "syahbandar_tuban"
+                      ? "tuban_quiz"
+                      : activeNpcId
+                )
+              ) {
                 return (
                   <div className="flex flex-col flex-1">
                     <div className="flex items-center gap-3 mb-4">
@@ -2329,6 +3287,8 @@ function AppInner() {
                                  activeNpcId === 'syahbandar' ? 'Ah, pengembara! Emasmu sudah tersalurkan dengan baik.' :
                                  activeNpcId === 'dalang' ? 'Salam rahayu, pengembara. Saka Tatal dari Sunan Kalijaga berkat laku lampahmu.' :
                                  activeNpcId === 'kakek_rawa' ? 'Lahan basah ini semakin hijau berkat kepedulianmu, anak muda. Jaga terus alam ini.' :
+                                 activeNpcId === 'pengukir_jepara' ? 'Dermaga Jepara kini tenang kembali. Ukir Kalinyamat menandai persaudaraan kita!' :
+                                 activeNpcId === 'syahbandar_tuban' ? 'Bandar Tuban kembali ramai kapal rempah berkat keberanianmu!' :
                                  'Selamat datang kembali, pengembara! Bantuanmu sebelumnya sangat berarti bagi kami.'}"
                              </p>
                           </div>
@@ -2380,7 +3340,7 @@ function AppInner() {
                       <div className="bg-[#1e2235] border-2 border-[#564334] shadow-[inset_0_0_20px_rgba(0,0,0,0.5)] rounded-2xl p-4 md:p-6 mb-6 my-4 relative overflow-hidden">
                          <span className="material-symbols-outlined absolute top-2 left-2 text-[#564334] opacity-20 text-6xl pointer-events-none">format_quote</span>
                          <p className="text-lg md:text-xl text-[#ddc1ae] leading-relaxed italic font-serif text-center relative z-10">
-                            {inventory.includes("Surya Majapahit") || appState === "victory" 
+                            {inventory.includes("Surya Majapahit")
                               ? `"Kamu sudah selesai! Selamat dan terimakasih telah berjuang membangun Masjid Agung Demak yang kokoh. Perjuanganmu tidak akan dilupakan!"`
                               : `"Progres pembangunan Masjid Agung Demak saat ini mencapai ${Math.round((inventory.filter(i => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length / 4) * 100)}%. ${(inventory.filter(i => ["Batu Karang", "Kayu Jati", "Saka Tatal", "Dana Emas"].includes(i)).length >= 4) ? 'Semua bahan sudah lengkap! Bicaralah dengan Arsitek.' : 'Kumpulkan sisa bahan dari penduduk di sekitar sini.'}"`
                             }
@@ -2440,42 +3400,76 @@ function AppInner() {
                       </div>
                     </div>
                     
-                    <div className="flex items-center gap-1.5 bg-black/40 px-3 py-2 rounded-xl border border-white/5 shrink-0 self-start sm:self-auto shadow-inner w-full sm:w-auto overflow-x-auto">
-                       {Array.from({length: 5}).map((_, i) => {
-                          const isPast = i < currentQuestionIndex;
-                          const isCurrent = i === currentQuestionIndex;
-                          
-                          return (
-                            <div 
-                               key={i} 
-                               className={`w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded flex items-center justify-center text-[10px] md:text-xs font-bold transition-all duration-300 shrink-0 ${
-                                  isPast ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 shadow-[0_0_10px_rgba(16,185,129,0.3)]' : 
-                                  isCurrent ? 'bg-orange-500/20 text-orange-400 border border-orange-500 shadow-[0_0_15px_rgba(249,115,22,0.4)] animate-pulse scale-110' : 
-                                  'bg-white/5 text-slate-500 border border-white/10'
-                               }`}
-                            >
-                               {isPast ? <span className="material-symbols-outlined text-[14px]">check</span> : i + 1}
-                            </div>
-                          )
-                       })}
-                    </div>
+                    {(NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.questions?.length || 0) > 0 && (
+                      <div className="flex items-center gap-1.5 bg-black/40 px-3 py-2 rounded-xl border border-white/5 shrink-0 self-start sm:self-auto shadow-inner w-full sm:w-auto overflow-x-auto">
+                         {Array.from({length: NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.questions?.length || 0}).map((_, i) => {
+                            const isPast = i < currentQuestionIndex;
+                            const isCurrent = i === currentQuestionIndex;
+                            
+                            return (
+                              <div 
+                                 key={i} 
+                                 className={`w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8 rounded flex items-center justify-center text-[10px] md:text-xs font-bold transition-all duration-300 shrink-0 ${
+                                    isPast ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/50 shadow-[0_0_10px_rgba(16,185,129,0.3)]' : 
+                                    isCurrent ? 'bg-orange-500/20 text-orange-400 border border-orange-500 shadow-[0_0_15px_rgba(249,115,22,0.4)] animate-pulse scale-110' : 
+                                    'bg-white/5 text-slate-500 border border-white/10'
+                                 }`}
+                              >
+                                 {isPast ? <span className="material-symbols-outlined text-[14px]">check</span> : i + 1}
+                              </div>
+                            )
+                         })}
+                      </div>
+                    )}
                   </div>
                   
-                  <div className="bg-black/30 rounded-2xl p-4 md:p-6 mb-6 border border-white/5 shadow-inner">
+                  <div className="bg-black/30 rounded-2xl p-4 md:p-6 mb-5 border border-white/5 shadow-inner">
                      <p className="text-lg md:text-xl text-slate-100 leading-relaxed italic font-serif">"{NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.questions?.[currentQuestionIndex]?.q || NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.completedText}"</p>
                   </div>
+
+                  {quizFeedback && (
+                    <div className="mb-5 p-4 rounded-2xl bg-amber-950/60 border border-amber-400/50 text-amber-100 flex flex-col gap-3">
+                      <div className="flex items-start gap-3">
+                        <span className="material-symbols-outlined text-amber-300 shrink-0 mt-0.5">lightbulb</span>
+                        <div>
+                          <p className="text-[11px] uppercase tracking-widest font-bold text-amber-300 mb-1">
+                            {quizFeedback.timedOut ? "Waktu Membaca Habis — Santai Saja" : "Petunjuk dari " + activeNpcName}
+                          </p>
+                          <p className="text-sm md:text-base italic font-serif leading-relaxed text-amber-50">
+                            "{quizFeedback.reply}"
+                          </p>
+                        </div>
+                      </div>
+                      {quizFeedback.timedOut && (
+                        <button
+                          type="button"
+                          onClick={handleRetryQuestion}
+                          className="self-start px-4 py-2 bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/60 rounded-xl text-xs font-bold uppercase tracking-wider text-amber-200 transition-colors cursor-pointer"
+                        >
+                          Lanjut Mencoba
+                        </button>
+                      )}
+                    </div>
+                  )}
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 md:gap-4">
                     {NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.questions?.[currentQuestionIndex]?.choices?.map((choice, idx) => {
                         const isCorrect = idx === NPC_QUIZ[activeNpcId as keyof typeof NPC_QUIZ]?.questions[currentQuestionIndex].correctIdx;
+                        const wasWrong = quizWrongChoices.includes(idx);
                         const letters = ["A", "B", "C"];
                         return (
                             <button 
                                 key={idx}
+                                type="button"
+                                disabled={wasWrong}
                                 onClick={() => handlePilihJawaban(idx, isCorrect)}
-                                className="py-3 px-6 bg-white/5 hover:bg-white/20 hover:border-orange-500/50 border border-white/10 rounded-xl text-left text-base font-bold transition-all hover:scale-[1.02] active:scale-95 group text-slate-200"
+                                className={`py-3 px-5 border rounded-xl text-left text-base font-bold transition-all ${
+                                  wasWrong
+                                    ? "bg-red-950/35 border-red-500/35 text-slate-400 line-through cursor-not-allowed opacity-70"
+                                    : "bg-white/5 hover:bg-white/20 hover:border-orange-500/50 border-white/10 hover:scale-[1.01] active:scale-95 text-slate-200 cursor-pointer"
+                                }`}
                             >
-                                <span className="text-orange-500 group-hover:text-white mr-2">[{letters[idx]}]</span> {choice}
+                                <span className={`${wasWrong ? "text-red-400/70" : "text-orange-500"} mr-2`}>[{letters[idx]}]</span> {choice}
                             </button>
                         );
                     })}
@@ -2507,805 +3501,266 @@ function AppInner() {
                  </span>
                </div>
             </div>
-            <style dangerouslySetInnerHTML={{__html: `
-              @keyframes popIn {
-                0% { opacity: 0; transform: translateY(-30px) scale(0.9); }
-                100% { opacity: 1; transform: translateY(0) scale(1); }
-              }
-            `}} />
         </div>
       )}
 
       {/* D-PAD HUD */}
       {!showChat && !isWasted && (
       <>
-        <div className={`absolute bottom-8 left-8 ${isSidebarOpen ? 'md:left-[280px]' : 'md:left-8'} transition-all duration-300 flex flex-col items-center z-20 pointer-events-auto`}>
-          <div className="grid grid-cols-3 gap-1 opacity-60">
+        <div className={`absolute bottom-4 left-4 sm:bottom-6 sm:left-6 md:bottom-8 ${isSidebarOpen ? 'md:left-[280px]' : 'md:left-8'} transition-all duration-300 flex flex-col items-center z-20 pointer-events-auto`}>
+          <div className="grid grid-cols-3 gap-1 opacity-70">
             <div />
-            <button onPointerDown={() => moveState.current.up = true} onPointerUp={() => moveState.current.up = false} onPointerLeave={() => moveState.current.up = false} 
-                    className="w-12 h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
-              <span className="material-symbols-outlined select-none pointer-events-none">arrow_upward</span>
+            <button type="button" aria-label="Atas" onPointerDown={() => moveState.current.up = true} onPointerUp={() => moveState.current.up = false} onPointerLeave={() => moveState.current.up = false} 
+                    className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-lg md:text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
+              <span className="material-symbols-outlined select-none pointer-events-none text-lg md:text-2xl">arrow_upward</span>
             </button>
             <div />
-            <button onPointerDown={() => moveState.current.left = true} onPointerUp={() => moveState.current.left = false} onPointerLeave={() => moveState.current.left = false} 
-                    className="w-12 h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
-              <span className="material-symbols-outlined select-none pointer-events-none">arrow_back</span>
+            <button type="button" aria-label="Kiri" onPointerDown={() => moveState.current.left = true} onPointerUp={() => moveState.current.left = false} onPointerLeave={() => moveState.current.left = false} 
+                    className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-lg md:text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
+              <span className="material-symbols-outlined select-none pointer-events-none text-lg md:text-2xl">arrow_back</span>
             </button>
-            <button onPointerDown={() => moveState.current.down = true} onPointerUp={() => moveState.current.down = false} onPointerLeave={() => moveState.current.down = false} 
-                    className="w-12 h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
-              <span className="material-symbols-outlined select-none pointer-events-none">arrow_downward</span>
+            <button type="button" aria-label="Bawah" onPointerDown={() => moveState.current.down = true} onPointerUp={() => moveState.current.down = false} onPointerLeave={() => moveState.current.down = false} 
+                    className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-lg md:text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
+              <span className="material-symbols-outlined select-none pointer-events-none text-lg md:text-2xl">arrow_downward</span>
             </button>
-            <button onPointerDown={() => moveState.current.right = true} onPointerUp={() => moveState.current.right = false} onPointerLeave={() => moveState.current.right = false} 
-                    className="w-12 h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
-              <span className="material-symbols-outlined select-none pointer-events-none">arrow_forward</span>
+            <button type="button" aria-label="Kanan" onPointerDown={() => moveState.current.right = true} onPointerUp={() => moveState.current.right = false} onPointerLeave={() => moveState.current.right = false} 
+                    className="w-10 h-10 sm:w-11 sm:h-11 md:w-12 md:h-12 bg-white/10 backdrop-blur-md rounded border border-white/20 flex items-center justify-center text-lg md:text-xl hover:bg-white/20 active:scale-95 transition-all outline-none">
+              <span className="material-symbols-outlined select-none pointer-events-none text-lg md:text-2xl">arrow_forward</span>
             </button>
           </div>
         </div>
         
-        {/* CONSTRUCTION METER */}
-        <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-10 w-[60%] max-w-sm pointer-events-none hidden md:block">
-          <div className="bg-[#323445] border-4 border-[#a48c7a] p-1.5 flex gap-1 shadow-lg">
-            <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Batu Karang') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
-            <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Kayu Jati') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
-            <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Saka Tatal') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
-            <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Dana Emas') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
-          </div>
-          <div className="flex justify-between mt-2 px-1">
-            <span className="font-mono text-[10px] text-[#ddc1ae] uppercase tracking-widest font-bold">Fondasi</span>
-            <span className="font-mono text-[10px] text-[#ddc1ae] uppercase tracking-widest font-bold">Dana</span>
+        {/* QUICK EMOTE BAR + CONSTRUCTION METER */}
+        <div className="absolute bottom-3 sm:bottom-5 md:bottom-8 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1.5 md:gap-2 pointer-events-none">
+          <EmoteBar disabled={emoteCooldownActive} onSendEmote={sendEmote} />
+          <div className="w-[240px] md:w-[320px] hidden md:block">
+            <div className="bg-[#323445] border-4 border-[#a48c7a] p-1.5 flex gap-1 shadow-lg">
+              <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Batu Karang') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
+              <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Kayu Jati') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
+              <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Saka Tatal') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
+              <div className={`flex-1 h-3 transition-colors ${(inventory.includes('Dana Emas') || inventory.includes('Surya Majapahit')) ? 'bg-[#37946E]' : 'bg-[#29366F]'}`}></div>
+            </div>
+            <div className="flex justify-between mt-1 px-1">
+              <span className="font-mono text-[10px] text-[#ddc1ae] uppercase tracking-widest font-bold">Fondasi</span>
+              <span className="font-mono text-[10px] text-[#ddc1ae] uppercase tracking-widest font-bold">Masjid</span>
+            </div>
           </div>
         </div>
       </>
       )}
 
-      {/* FISHING MINI-GAME OVERLAY */}
+      {/* MINI-GAMES OVERLAYS */}
       {showFishing && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[70] bg-black/80 backdrop-blur-sm pointer-events-auto flex items-center justify-center p-4`}>
-           <div className="bg-[#1e2235] border-2 border-[#564334] rounded-2xl p-6 shadow-2xl max-w-sm w-full flex flex-col items-center animate-[slideDown_0.3s_ease-out_forwards] relative">
-              <button 
-                onClick={() => { playSound.click(); setShowFishingTutorial(true); }} 
-                className="absolute top-4 right-4 w-8 h-8 rounded-full bg-[#323445] hover:bg-emerald-600 border border-[#564334] flex items-center justify-center text-slate-300 transition-colors"
-                title="Bantuan Memancing"
-              >
-                 <span className="material-symbols-outlined text-sm">help</span>
-              </button>
-              <h2 className="text-2xl font-black text-[#ffb77d] uppercase tracking-widest mb-4 font-mono">Memancing</h2>
-              
-              {/* Fish animation or status */}
-              <div className="w-full h-48 bg-[#101222] border-2 border-[#323445] rounded-xl flex items-center justify-center mb-6 relative overflow-hidden shadow-[inset_0_0_20px_rgba(0,0,0,0.8)] mt-2">
-                 {fishingState === "idle" && <span className="text-4xl text-white">🎣</span>}
-                 {fishingState === "waiting" && <span className="text-4xl animate-bounce text-white">⏳</span>}
-                 {fishingState === "catching" && <span className={`text-4xl transition-all ${fishProgress >= 90 ? (fishHoldTime > 20 ? 'animate-[bounce_0.1s_infinite] scale-125 drop-shadow-[0_0_15px_rgba(52,211,153,0.8)]' : 'animate-[bounce_0.2s_infinite] scale-110') : 'animate-[spin_0.5s_linear_infinite] scale-90 opacity-80'} text-white`}>🐟</span>}
-                 {fishingState === "success" && (
-                    <div className="relative flex items-center justify-center animate-[fishPop_0.6s_ease-out_forwards]">
-                       <div className="absolute inset-0 bg-emerald-500/20 rounded-full animate-ping z-0 blur-md"></div>
-                       {[...Array(8)].map((_, i) => (
-                           <div key={i} className="absolute w-3 h-3 bg-cyan-300/80 rounded-full animate-[splashParticle_0.6s_ease-out_forwards] z-10" style={{ '--tx': `${Math.cos(i * 45 * Math.PI / 180) * 60}px`, '--ty': `${Math.sin(i * 45 * Math.PI / 180) * 60 - 30}px`, opacity: 0 } as React.CSSProperties} />
-                       ))}
-                       <span className="text-6xl drop-shadow-[0_0_15px_rgba(52,211,153,0.8)] text-white relative z-20">🐠</span>
-                    </div>
-                 )}
-                 {fishingState === "fail" && <span className="text-4xl grayscale text-white">🦴</span>}
-                 
-                 {/* Progress bar if catching */}
-                 {fishingState === "catching" && (
-                    <div className="absolute inset-x-4 bottom-2 flex flex-row gap-2 items-center justify-between">
-                       <span className={`text-[9px] uppercase tracking-widest font-bold leading-none bg-black/50 px-2 py-1 rounded backdrop-blur-md shrink-0 transition-colors ${fishProgress >= 90 ? 'text-emerald-400 drop-shadow-[0_0_4px_rgba(52,211,153,0.8)]' : 'text-white/50'}`}>
-                         {fishHoldTime > 20 ? 'HAMPIR!' : (fishProgress >= 90 ? 'TAHAN!' : 'Tarik ke area hijau!')}
-                       </span>
-                       {/* Tension Bar */}
-                       <div className="w-full h-5 bg-black/60 rounded-full border border-white/20 overflow-hidden box-content relative flex items-center shadow-inner flex-1 mx-2">
-                          <div className="absolute top-0 bottom-0 left-[90%] right-0 bg-green-500/40 border-l border-green-400"></div>
-                          <div className="h-full transition-all duration-200" style={{ width: `${fishProgress}%`, backgroundColor: fishProgress >= 90 ? '#34d399' : '#ff8c00' }}></div>
-                       </div>
-                       {/* Catch Progress Bar */}
-                       <div className="w-12 h-3 bg-black/50 rounded-full border border-emerald-500/30 overflow-hidden box-content shrink-0">
-                          <div className="h-full bg-emerald-400 transition-all duration-300" style={{ width: `${(fishHoldTime / 30) * 100}%` }}></div>
-                       </div>
-                    </div>
-                 )}
-              </div>
-              
-              {fishingState === "idle" && (
-                 <button disabled={fishCooldown} onClick={() => { playSound.click(); setFishingState("waiting"); setTimeout(() => { if(showFishingRef.current) setFishingState("catching"); }, 1500 + Math.random() * 2000); }} className={`w-full font-mono text-white font-bold py-4 rounded-xl uppercase tracking-widest active:scale-95 transition-transform ${fishCooldown ? 'bg-slate-600 border border-slate-500 text-slate-400 cursor-not-allowed shadow-none' : 'bg-blue-600 hover:bg-blue-500 border border-blue-400 shadow-[0_4px_0_rgba(30,58,138,1)] active:shadow-none active:translate-y-1'}`}>{fishCooldown ? "Menunggu..." : "Lempar Kail"}</button>
-              )}
-              {fishingState === "waiting" && (
-                 <div className="text-slate-400 font-mono text-sm uppercase tracking-widest animate-pulse h-12 flex items-center justify-center">Menunggu Ikan...</div>
-              )}
-              {fishingState === "catching" && (
-                 <button onClick={() => { playSound.click(); setFishProgress(p => Math.min(100, p + 15)); }} className="w-full bg-orange-600 hover:bg-orange-500 border border-orange-400 font-mono text-white font-bold py-4 rounded-xl uppercase tracking-widest active:scale-95 transition-transform text-xl h-20 shadow-[0_4px_0_rgba(154,52,18,1)] active:shadow-none active:translate-y-1">TARIK!</button>
-              )}
-              {(fishingState === "success" || fishingState === "fail") && (
-                 <div className={`flex flex-col gap-3 w-full font-mono ${fishingState === 'success' ? 'animate-[fadeInDelay_0.5s_ease-out_0.8s_both]' : ''}`}>
-                    <div className={`text-center font-bold uppercase tracking-widest mb-2 ${fishingState === "success" ? 'text-emerald-400' : 'text-red-400'}`}>
-                       {fishingState === "success" ? "Berhasil!" : "Terlepas..."}
-                    </div>
-                    {fishingState === "success" ? (
-                        <button onClick={() => { 
-                            playSound.click(); 
-                            const reward = NPC_QUIZ.mancing.itemReward;
-                            setRecentReward({ npcName: "Area Memancing", itemReward: reward });
-                            setTimeout(() => setRecentReward(null), 5000);
-                            const newInv = inventory.includes(reward) ? inventory : [...inventory, reward];
-                            if (!completedNpcs.includes("mancing")) {
-                                const newCompleted = [...completedNpcs, "mancing"];
-                                setCompletedNpcs(newCompleted);
-                                syncStateToFirebase({ inventory: newInv, completedNpcs: newCompleted });
-                            } else {
-                                syncStateToFirebase({ inventory: newInv });
-                            }
-                            setInventory(newInv);
-                            setFishingState("idle"); 
-                            setFishProgress(50); 
-                            setFishHoldTime(0);
-                            setShowFishing(false); 
-                        }} 
-                        className="w-full bg-[#323445] hover:bg-[#564334] text-white font-bold py-3 rounded-xl uppercase tracking-widest transition-all shadow-[0_2px_0_rgba(0,0,0,0.5)] active:translate-y-1 active:shadow-none border border-white/10">Ambil & Tutup</button>
-                    ) : (
-                        <div className="flex flex-row gap-2 w-full">
-                            <button disabled={fishCooldown} onClick={() => { 
-                                playSound.click();
-                                setFishingState("idle"); 
-                                setFishProgress(50); 
-                                setFishHoldTime(0);
-                            }} 
-                            className={`flex-1 text-white font-bold py-3 rounded-xl uppercase tracking-widest transition-all border border-white/10 ${fishCooldown ? 'bg-slate-600 cursor-not-allowed opacity-80 shadow-none' : 'bg-blue-600 hover:bg-blue-500 shadow-[0_2px_0_rgba(0,0,0,0.5)] active:translate-y-1 active:shadow-none'}`}>
-                                {fishCooldown ? "..." : "Coba Lagi"}
-                            </button>
-                            <button onClick={() => { 
-                                playSound.click();
-                                setFishingState("idle"); 
-                                setFishProgress(50); 
-                                setFishHoldTime(0);
-                                setShowFishing(false); 
-                            }} 
-                            className="flex-1 bg-[#323445] hover:bg-[#564334] text-white font-bold py-3 rounded-xl uppercase tracking-widest transition-all shadow-[0_2px_0_rgba(0,0,0,0.5)] active:translate-y-1 active:shadow-none border border-white/10">Tutup</button>
-                        </div>
-                    )}
-                 </div>
-              )}
-           </div>
-           
-           <style dangerouslySetInnerHTML={{__html: `
-              @keyframes fishPop {
-                0% { transform: scale(0.1) translateY(100px) rotate(-45deg); opacity: 0; }
-                60% { transform: scale(1.2) translateY(-20px) rotate(10deg); opacity: 1; }
-                80% { transform: scale(0.9) translateY(5px) rotate(-5deg); }
-                100% { transform: scale(1) translateY(0) rotate(0); opacity: 1; }
-              }
-              @keyframes splashParticle {
-                0% { transform: translate(0, 0) scale(1); opacity: 1; }
-                100% { transform: translate(var(--tx), var(--ty)) scale(0); opacity: 0; }
-              }
-              @keyframes fadeInDelay {
-                0% { opacity: 0; transform: translateY(10px); }
-                100% { opacity: 1; transform: translateY(0); }
-              }
-           `}} />
+        <FishingGame
+          isSidebarOpen={isSidebarOpen}
+          showTutorialInitial={showFishingTutorial}
+          onCatchComplete={handleFishingComplete}
+          onClose={() => setShowFishing(false)}
+        />
+      )}
+
+      {showMangrove && (
+        <MangroveGame
+          isSidebarOpen={isSidebarOpen}
+          onComplete={handleMangroveComplete}
+          onClose={() => setShowMangrove(false)}
+        />
+      )}
+
+      {showSakaTatal && (
+        <SakaTatalGame
+          isSidebarOpen={isSidebarOpen}
+          onComplete={handleSakaTatalComplete}
+          onClose={() => setShowSakaTatal(false)}
+        />
+      )}
+
+      {showHarbor && (
+        <HarborModal
+          isSidebarOpen={isSidebarOpen}
+          currentRegion={appState === "jepara" || appState === "tuban" ? appState : "open_world"}
+          hasSuryaMajapahit={hasSuryaMajapahit}
+          completedNpcs={completedNpcs}
+          inventory={inventory}
+          onStartSail={handleStartSail}
+          onQuickTravel={handleQuickTravel}
+          onClose={() => setShowHarbor(false)}
+        />
+      )}
+
+      {sailingDestination && (
+        <PerahuSailingGame
+          destination={sailingDestination}
+          isSidebarOpen={isSidebarOpen}
+          onArrive={handleSailArrive}
+          onClose={() => setSailingDestination(null)}
+        />
+      )}
+
+      {respawnBanner && (
+        <div className="fixed inset-0 z-[95] bg-[#1A1C2C]/85 backdrop-blur-sm flex flex-col items-center justify-center text-center p-6 font-mono pointer-events-auto">
+          <div className="text-4xl mb-3">⚓</div>
+          <h2 className="text-xl font-bold text-[#ffb77d] uppercase tracking-wider mb-1">
+            Beristirahat di Dermaga…
+          </h2>
+          <p className="text-xs text-[#ddc1ae]/85 max-w-sm">
+            Tenagamu dipulihkan penuh ke 5/5 HP tanpa kehilangan barang atau progres.
+          </p>
         </div>
       )}
 
-      {/* FISHING TUTORIAL OVERLAY */}
-      {showFishingTutorial && (
-         <div className="fixed inset-0 z-[80] bg-black/60 flex items-center justify-center p-4 backdrop-blur-sm cursor-pointer pointer-events-auto" onClick={() => { playSound.click(); setShowFishingTutorial(false); }}>
-            <div className="bg-[#1A1C2C] border-2 border-[#ffb77d] rounded-2xl p-6 shadow-2xl max-w-sm w-full font-mono text-center flex flex-col items-center gap-4 cursor-default animate-[scaleIn_0.2s_ease-out_forwards]" onClick={e => e.stopPropagation()}>
-                <span className="material-symbols-outlined text-5xl text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.5)]">phishing</span>
-                <h3 className="text-xl font-black text-white uppercase tracking-widest text-[#ffb77d]">Cara Memancing</h3>
-                
-                <div className="text-xs text-slate-300 text-left space-y-3 mt-2 pr-2 overflow-y-auto max-h-[50vh] w-full">
-                    <p><span className="text-blue-400 font-bold block mb-0.5">1. Lempar Kail</span>Tunggu hingga umpan disambar ikan.</p>
-                    <p><span className="text-orange-400 font-bold block mb-0.5">2. Tarik</span>Tekan tombol <b className="text-white">TARIK!</b> berulang-ulang untuk menaikkan indikator ikan.</p>
-                    <p><span className="text-emerald-400 font-bold block mb-0.5">3. Area Hijau</span>Usahakan agar ikan berada di <b>Area Hijau</b> pada bar untuk meningkatkan peluang tangkapan!</p>
-                    <p><span className="text-emerald-500 font-bold block mb-0.5">4. Tahan</span>Ketika ikan berada tetap di area hijau, tulisan akan berubah menjadi <b className="text-emerald-400">TAHAN!</b> dan bar hijau kecil (progress tangkapan) akan terisi perlahan. Penuhi hingga full!</p>
-                    <p><span className="text-red-400 font-bold block mb-0.5">5. Gagal</span>Jika bar indikator ikan sampai 0 (habis) karena tidak ditarik, tangkapan akan terlepas.</p>
-                </div>
-                
-                <button 
-                  onClick={() => { playSound.click(); setShowFishingTutorial(false); }} 
-                  className="w-full bg-[#323445] hover:bg-[#564334] text-white font-bold py-3 mt-4 rounded-xl uppercase tracking-widest transition-all shadow-[0_2px_0_rgba(0,0,0,0.5)] active:translate-y-1 active:shadow-none border border-white/10"
-                >
-                  Mengerti
-                </button>
+      {showLaksamanaBanner && (
+        <div className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 font-mono pointer-events-auto">
+          <section className="w-full max-w-md bg-[#1A1C2C] border-4 border-sky-400 shadow-[8px_8px_0_0_rgba(0,0,0,0.75)] p-6 text-center space-y-4">
+            <div className="text-5xl">🧭</div>
+            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-sky-300">
+              Gelar Baru Diraih
             </div>
-         </div>
+            <h2 className="text-2xl font-black text-[#ffb77d] uppercase tracking-wider">
+              Laksamana Pesisir
+            </h2>
+            <p className="text-xs text-[#e1e1f7]/90 leading-relaxed">
+              Kamu telah mempersatukan Demak, Jepara, dan Tuban dengan membawa{" "}
+              <strong>Surya Majapahit</strong>, <strong>Ukir Kalinyamat</strong>, dan{" "}
+              <strong>Kompas Tuban</strong>!
+            </p>
+            <div className="flex flex-wrap gap-2 justify-center pt-2">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `Aku baru meraih gelar Laksamana Pesisir di Bintoro.io! Berhasil menuntaskan Masjid Agung Demak serta ekspedisi Pelabuhan Jepara & Tuban.`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-4 py-2.5 min-h-[44px] bg-[#37946E] hover:bg-[#2d7a5b] text-white font-bold text-xs uppercase border-2 border-emerald-300 inline-flex items-center gap-1.5"
+              >
+                Bagikan via WhatsApp
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  playSound.click();
+                  setShowLaksamanaBanner(false);
+                }}
+                className="px-5 py-2.5 min-h-[44px] bg-[#272939] hover:bg-[#323445] text-[#e1e1f7] font-bold text-xs uppercase border-2 border-[#564334] cursor-pointer"
+              >
+                Lanjutkan
+              </button>
+            </div>
+          </section>
+        </div>
       )}
 
       {/* MAP OVERLAY */}
       {showMap && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[60] bg-black/60 backdrop-blur-sm pointer-events-auto font-mono flex items-center justify-center p-4`}>
-          <div 
-             className="absolute inset-0 bg-[radial-gradient(#1c1e2f_1px,transparent_1px)] [background-size:4px_4px] opacity-30" 
-             onClick={() => { playSound.click(); setShowMap(false); }}
-             onPointerDown={() => { playSound.click(); setShowMap(false); }}
-          ></div>
-          
-          <section className="relative w-[90%] sm:w-[80%] md:w-[70%] max-w-3xl bg-[#1A1C2C] border-2 md:border-4 border-[#564334] rounded-none shadow-[8px_8px_0_0_rgba(0,0,0,0.6)] flex flex-col pointer-events-auto animate-[slideDown_0.3s_ease-out_forwards]">
-            {/* Header */}
-            <div className="bg-[#323445] border-b-2 md:border-b-4 border-[#564334] p-2 md:p-4 flex justify-between items-center relative">
-              <div className="flex items-center gap-2 md:gap-3 shrink-0">
-                <span className="material-symbols-outlined text-[#ffb77d] text-lg md:text-3xl">map</span>
-                <h2 className="text-[#ffb77d] text-[10px] md:text-lg uppercase tracking-widest font-black leading-tight">Peta Bintoro</h2>
-              </div>
-              <button 
-                  onClick={() => { playSound.click(); setShowMap(false); }}
-                  className="w-8 h-8 md:w-10 md:h-10 flex items-center justify-center bg-[#1A1C2C] hover:bg-red-900 border-2 border-[#564334] hover:border-red-500 text-[#ddc1ae] hover:text-white transition-colors group cursor-pointer"
-              >
-                 <span className="material-symbols-outlined text-sm md:text-base group-hover:scale-110 transition-transform">close</span>
-              </button>
-            </div>
-            
-            {/* Content */}
-            <div className="p-4 md:p-6 bg-[#181a2a] relative overflow-auto flex flex-col items-center max-h-[70vh]">
-              <div 
-                  className="relative w-full min-w-[600px] sm:min-w-[700px] aspect-[50/30] max-w-full bg-[#1e2235] border-2 border-[#564334]/50 shadow-[inset_0_0_20px_rgba(0,0,0,0.5)]"
-                  onClick={() => setSelectedMapNpc(null)}
-              >
-                 {/* NPCs */}
-                 {(() => {
-                    const npcs = [
-                        {id: "kijaga", label: "Ki Jaga", x: 24, y: 26, c: "bg-[#8c5a32]", icon: "account_balance"},
-                        {id: "prajurit", label: "Veteran", x: 22, y: 24, c: "bg-red-500", icon: "shield"},
-                        {id: "arsitek", label: "Arsitek", x: 35, y: 15, c: "bg-amber-500", icon: "architecture"},
-                        {id: "dalang", label: "Dalang", x: 12, y: 6, c: "bg-purple-500", icon: "theater_comedy"},
-                        {id: "syahbandar", label: "Syahbandar", x: 15, y: 6, c: "bg-blue-500", icon: "sailing"},
-                        {id: "kangchill", label: "Kang Chill", x: 6, y: 24, c: "bg-emerald-500", icon: "self_improvement"},
-                        {id: "tikar", label: "Tikar Santai", x: 5, y: 24, c: "bg-teal-500", icon: "weekend"},
-                        {id: "mancing", label: "Area Memancing", x: 14, y: 24, c: "bg-cyan-500", icon: "phishing"},
-                        {id: "kakek_rawa", label: "Kakek Rawa", x: 45, y: 20, c: "bg-[#556B2F]", icon: "nature_people"}
-                    ];
-                    return npcs.map((n, i) => {
-                       const completed = completedNpcs.includes(n.id);
-                       return (
-                         <div 
-                            key={i} 
-                            className={`absolute flex flex-col items-center z-30 cursor-pointer transition-all hover:z-40 ${selectedMapNpc === n.id ? 'z-50' : ''} ${completed ? '' : 'animate-bounce'}`} 
-                            style={{ left: `${(n.x / 50) * 100}%`, top: `${(n.y / 30) * 100}%`, transform: 'translate(-50%, -50%)' }}
-                            onClick={(e) => { e.stopPropagation(); playSound.click(); setSelectedMapNpc(selectedMapNpc === n.id ? null : n.id); }}
-                         >
-                              <div className={`w-5 h-5 md:w-8 md:h-8 rounded-full border-2 ${selectedMapNpc === n.id ? 'ring-2 ring-white ring-offset-2 ring-offset-[#1e2235]' : ''} ${completed ? 'bg-slate-500 border-slate-400' : `${n.c} border-white shadow-[0_0_15px_rgba(255,255,255,0.5)]`} flex items-center justify-center shadow-lg relative`}>
-                                 {!completed && <div className={`absolute inset-0 rounded-full ${n.c} opacity-50 animate-ping`}></div>}
-                                 <span className="material-symbols-outlined text-[10px] md:text-[14px] text-white leading-none relative z-10">{n.icon}</span>
-                              </div>
-                              <span className="hidden md:block text-[9px] md:text-[10px] text-white/80 mt-1 whitespace-nowrap bg-black/80 px-2 py-0.5 rounded-md border border-white/20 uppercase tracking-widest font-bold shadow-sm">{n.label}</span>
-                              
-                              {/* Selected Tooltip */}
-                              {selectedMapNpc === n.id && (
-                                  <div className="absolute top-full mt-2 left-1/2 -translate-x-1/2 w-max max-w-[200px] bg-[#323445] border-2 border-[#ddc1ae] rounded-lg shadow-2xl p-3 z-50">
-                                      <div className="text-center font-bold text-[#ffb77d] text-sm uppercase tracking-widest border-b border-[#ddc1ae]/30 pb-2 mb-2">{n.label}</div>
-                                      <div className="text-xs text-[#e1e1f7] text-center leading-relaxed">
-                                          {completed ? "Status: Quest Selesai" : (NPC_QUIZ[n.id]?.itemReward ? `Quest: Dapatkan ${NPC_QUIZ[n.id]?.itemReward}` : "Status: Belum Dieksplorasi")}
-                                      </div>
-                                  </div>
-                              )}
-                         </div>
-                       );
-                    });
-                 })()}
-
-                 {/* Player */}
-                 {appState === "open_world" && (
-                     <div className="absolute flex flex-col items-center z-20 transition-all duration-300" style={{ left: `${Math.min(49, Math.max(1, playerGridPos.x)) / 50 * 100}%`, top: `${Math.min(29, Math.max(1, playerGridPos.y)) / 30 * 100}%`, transform: 'translate(-50%, -50%)' }}>
-                         <div className="w-8 h-8 md:w-10 md:h-10 bg-[#2d5a27]/90 backdrop-blur-sm rounded-full border-2 border-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.8)] animate-pulse flex items-center justify-center relative overflow-hidden">
-                            {playerAvatar ? (
-                               <img src={playerAvatar} className="w-full h-full object-cover" />
-                            ) : (
-                               <span className="material-symbols-outlined text-white text-[14px] md:text-[16px]">my_location</span>
-                            )}
-                         </div>
-                         <span className="text-[10px] md:text-[12px] text-emerald-300 font-bold mt-1.5 bg-black/80 px-2 py-0.5 rounded-md backdrop-blur-md whitespace-nowrap border border-emerald-500/50 font-sans tracking-wide shadow-lg">
-                           KAMU DI SINI
-                         </span>
-                     </div>
-                 )}
-                 {appState === "game" && (
-                     <div className="absolute flex flex-col items-center z-20 transition-all duration-300" style={{ left: '50%', top: '90%', transform: 'translate(-50%, -50%)' }}>
-                         <div className="w-8 h-8 md:w-10 md:h-10 bg-[#2d5a27]/90 rounded-full border-2 border-emerald-400 shadow-[0_0_15px_rgba(52,211,153,0.8)] flex items-center justify-center animate-pulse overflow-hidden">
-                            {playerAvatar ? (
-                               <img src={playerAvatar} className="w-full h-full object-cover" />
-                            ) : (
-                               <span className="material-symbols-outlined text-white text-[14px] md:text-[16px]">my_location</span>
-                            )}
-                         </div>
-                         <span className="text-[10px] md:text-[12px] text-emerald-300 font-bold mt-1.5 bg-black/80 px-2 py-0.5 rounded-md backdrop-blur-md whitespace-nowrap border border-emerald-500/50 font-sans tracking-wide shadow-lg">
-                           GERBANG KERAJAAN
-                         </span>
-                     </div>
-                 )}
-              </div>
-
-              <div className="w-full flex gap-3 md:gap-5 mt-6 justify-center flex-wrap pt-4 border-t border-[#564334]/30">
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-[#2d5a27] border border-emerald-400 rounded"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Posisimu</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-[#8c5a32] rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Gate</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-red-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Veteran</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-amber-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Arsitek</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-purple-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Dalang</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-blue-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Syahbandar</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-emerald-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Kang Chill</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-teal-500 rounded-full border border-white/50"></div><span className="text-[10px] md:text-xs text-[#ddc1ae] uppercase tracking-wider">Tikar</span></div>
-                 <div className="flex items-center gap-2"><div className="w-4 h-4 bg-slate-500 rounded-full border border-slate-400"></div><span className="text-[10px] md:text-xs text-slate-400 uppercase tracking-wider">Selesai</span></div>
-              </div>
-            </div>
-          </section>
-        </div>
+        <MapModal
+          isSidebarOpen={isSidebarOpen}
+          appState={appState}
+          playerGridPos={playerGridPos}
+          playerAvatar={playerAvatar || ""}
+          completedNpcs={completedNpcs}
+          currentQuestId={currentQuest.id}
+          hasSuryaMajapahit={hasSuryaMajapahit}
+          remotePlayers={mapPeers}
+          onClose={() => setShowMap(false)}
+        />
       )}
 
       {/* AVATAR CONFIRM OVERLAY */}
       {showAvatarConfirm && (
-        <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-md pointer-events-auto font-mono flex items-center justify-center p-4">
-          <div className="bg-[#1e2235] border-4 border-[#ffb77d] shadow-[0_0_50px_rgba(255,183,125,0.2)] max-w-md w-full relative z-10">
-            <div className="bg-[#2a2e45] p-6 text-center border-b border-[#3a3e55]">
-               <div className="w-20 h-20 mx-auto mb-4 border-2 border-[#ffb77d] rounded-sm overflow-hidden shadow-[0_0_15px_rgba(255,183,125,0.4)] bg-black/50">
-                  {playerAvatar && <img src={playerAvatar} alt={playerName} className="w-full h-full object-cover" />}
-               </div>
-               <h3 className="text-xl md:text-2xl font-bold text-white uppercase tracking-widest drop-shadow-md">Ganti Karakter?</h3>
-            </div>
-            <div className="p-6">
-               <p className="text-slate-300 text-sm md:text-base text-center leading-relaxed mb-8">
-                  Apakah kamu benar-benar ingin mengganti avatar kamu? Kamu akan dibawa kembali ke layar pengaturan dan bisa melanjutkan permainan dari titik ini nanti.
-               </p>
-               <div className="flex gap-4">
-                 <button 
-                   onClick={() => { playSound.click(); setShowAvatarConfirm(false); }} 
-                   className="flex-1 bg-slate-700 hover:bg-slate-600 border-2 border-slate-500 rounded p-3 text-white uppercase font-bold tracking-wider active:scale-95 transition-transform"
-                 >
-                   Batal
-                 </button>
-                 <button 
-                   onClick={() => { 
-                       playSound.click(); 
-                       setShowAvatarConfirm(false);
-                       changeAppState("setup"); 
-                   }} 
-                   className="flex-1 bg-orange-600 hover:bg-orange-500 border-2 border-orange-400 rounded p-3 text-white uppercase font-bold tracking-wider shadow-[0_0_15px_rgba(249,115,22,0.4)] active:scale-95 transition-transform"
-                 >
-                   Lanjut
-                 </button>
-               </div>
-            </div>
-          </div>
-        </div>
+        <AvatarConfirmModal
+          playerName={playerName}
+          playerAvatar={playerAvatar || ""}
+          onCancel={() => setShowAvatarConfirm(false)}
+          onConfirm={() => {
+            setShowAvatarConfirm(false);
+            changeAppState("setup");
+          }}
+        />
       )}
 
       {/* TUTORIAL OVERLAY */}
       {showTutorial && (
-        <div className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-md pointer-events-auto font-mono flex items-center justify-center p-4">
-          <div className="bg-[#1e2235] border-4 border-[#ffb77d] shadow-[0_0_50px_rgba(255,183,125,0.3)] max-w-lg w-full relative z-10 flex flex-col md:flex-row overflow-hidden">
-             
-             {/* Left Icon Panel */}
-             <div className="bg-gradient-to-br from-orange-600 to-orange-800 p-6 flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-[#ffb77d]/30 min-w-[140px]">
-                <span className="material-symbols-outlined text-6xl text-white drop-shadow-lg mb-2">
-                   {TUTORIAL_STEPS[tutorialStep].icon}
-                </span>
-                <span className="text-white/80 font-bold text-sm uppercase tracking-widest whitespace-nowrap">
-                   Langkah {tutorialStep + 1} / {TUTORIAL_STEPS.length}
-                </span>
-             </div>
-
-             {/* Right Content Panel */}
-             <div className="p-6 flex-1 flex flex-col justify-between">
-                <div>
-                   <h3 className="text-xl md:text-2xl font-bold text-[#ffb77d] uppercase tracking-widest leading-tight mb-4 drop-shadow-md">
-                      {TUTORIAL_STEPS[tutorialStep].title}
-                   </h3>
-                   <p className="text-slate-300 text-sm md:text-base leading-relaxed mb-6">
-                      {TUTORIAL_STEPS[tutorialStep].desc}
-                   </p>
-                </div>
-                
-                <div className="flex justify-between items-center mt-4">
-                   {tutorialStep > 0 ? (
-                      <button 
-                         onClick={() => { playSound.click(); setTutorialStep(prev => prev - 1); }}
-                         className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded border-2 border-slate-500 font-bold uppercase tracking-wider text-sm transition-all active:scale-95"
-                      >
-                         Kembali
-                      </button>
-                   ) : <div></div>}
-                   
-                   <button 
-                      onClick={() => {
-                         playSound.click();
-                         if (tutorialStep < TUTORIAL_STEPS.length - 1) {
-                            setTutorialStep(prev => prev + 1);
-                         } else {
-                            setShowTutorial(false);
-                            syncStateToFirebase({ hasSeenTutorial: true });
-                         }
-                      }}
-                      className="px-6 py-2 bg-orange-600 hover:bg-orange-500 text-white rounded border-2 border-orange-400 shadow-[0_0_15px_rgba(249,115,22,0.4)] font-bold uppercase tracking-wider text-sm transition-all active:scale-95"
-                   >
-                      {tutorialStep < TUTORIAL_STEPS.length - 1 ? "Lanjut" : "Mulai"}
-                   </button>
-                </div>
-             </div>
-             
-             {/* Skip button (only shown if not on the last step) */}
-             {tutorialStep < TUTORIAL_STEPS.length - 1 && (
-                <button 
-                   onClick={() => { 
-                      playSound.click(); 
-                      setShowTutorial(false); 
-                      syncStateToFirebase({ hasSeenTutorial: true });
-                   }}
-                   className="absolute top-2 right-2 text-slate-500 hover:text-slate-300 pointer-events-auto bg-black/30 rounded-full p-1"
-                   title="Lewati Tutorial"
-                >
-                   <span className="material-symbols-outlined block text-[18px]">close</span>
-                </button>
-             )}
-          </div>
-        </div>
+        <TutorialModal
+          step={tutorialStep}
+          onPrev={() => setTutorialStep((prev) => Math.max(0, prev - 1))}
+          onNext={() => setTutorialStep((prev) => prev + 1)}
+          onFinish={() => {
+            setShowTutorial(false);
+            syncStateToFirebase({ hasSeenTutorial: true });
+          }}
+        />
       )}
 
       {/* FULL INVENTORY OVERLAY */}
       {showFullInventory && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[60] bg-black/60 backdrop-blur-sm pointer-events-auto font-mono flex items-center justify-center p-4`}>
-          <div 
-             className="absolute inset-0 bg-[radial-gradient(#1c1e2f_1px,transparent_1px)] [background-size:4px_4px] opacity-30" 
-             onClick={() => { playSound.click(); setShowFullInventory(false); }}
-             onPointerDown={() => { playSound.click(); setShowFullInventory(false); }}
-          ></div>
-          <div className="bg-[#1e2235] border-4 border-[#ffb77d] shadow-[0_0_50px_rgba(255,183,125,0.3)] max-w-2xl w-full max-h-[85vh] relative z-10 flex flex-col pointer-events-auto">
-            
-            {/* Header */}
-            <div className="bg-gradient-to-r from-[#2a2d45] to-[#1e2235] border-b border-[#ffb77d]/30 p-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-[#ffb77d] text-2xl">inventory_2</span>
-                <div>
-                  <h2 className="text-[#ffb77d] font-bold uppercase tracking-widest text-lg leading-none">Penyimpanan Muatan</h2>
-                  <p className="text-[#ddc1ae] text-xs mt-1">Barang terkumpul: {inventory.length}</p>
-                </div>
-              </div>
-              <button 
-                onClick={() => { playSound.click(); setShowFullInventory(false); }}
-                className="text-[#ddc1ae] hover:text-[#ffb77d] transition-colors p-1"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-
-            {/* List */}
-            <div className="p-4 md:p-6 overflow-y-auto flex flex-col gap-3 custom-scrollbar">
-              {inventory.length === 0 ? (
-                 <div className="text-center text-[#ddc1ae]/50 py-10 uppercase tracking-widest text-sm">
-                     Belum ada muatan yang tersimpan
-                 </div>
-              ) : (
-                [...inventory].sort().map((itemName) => {
-                  const details = INVENTORY_DETAILS[itemName];
-                  if (!details) return null;
-                  
-                  // Check if item is already in quick slots
-                  const isQuickSlotted = [...inventory].reverse().slice(0, 4).includes(itemName);
-
-                  return (
-                    <div key={itemName} className="p-3 border bg-[#272939] border-[#564334] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all group">
-                      <div className="flex items-center gap-4">
-                        <div className="flex-shrink-0 w-12 h-12 bg-white/10 border border-white/20 rounded flex items-center justify-center text-3xl shadow-inner">
-                          {details.icon}
-                        </div>
-                        <div>
-                          <h3 className="text-white font-bold uppercase tracking-widest text-sm md:text-base text-shadow-sm">{details.name} ( {itemName} )</h3>
-                          <p className="text-[#ddc1ae]/90 text-xs mt-1 max-w-md hidden sm:block leading-snug">{details.desc}</p>
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => equipItemToQuickSlot(itemName)}
-                        disabled={isQuickSlotted}
-                        className={`w-full sm:w-auto px-4 py-2 border flex items-center justify-center gap-2 whitespace-nowrap text-xs font-bold uppercase tracking-wider transition-all duration-200 ${
-                            isQuickSlotted 
-                            ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-400 cursor-default cursor-not-allowed opacity-80' 
-                            : 'bg-[#ffb77d]/10 hover:bg-[#ffb77d]/20 border-[#ffb77d]/50 text-[#ffb77d] hover:scale-105 active:scale-95'
-                        }`}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">
-                            {isQuickSlotted ? 'check_circle' : 'back_hand'}
-                        </span>
-                        {isQuickSlotted ? 'Di Siapkan' : 'Siapkan'}
-                      </button>
-                      <p className="text-[#ddc1ae]/90 text-xs mt-2 block sm:hidden leading-snug">{details.desc}</p>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-            
-          </div>
-        </div>
+        <FullInventoryModal
+          isSidebarOpen={isSidebarOpen}
+          inventory={inventory}
+          onEquipItem={equipItemToQuickSlot}
+          onClose={() => setShowFullInventory(false)}
+        />
       )}
 
       {/* QUEST LOG OVERLAY */}
       {showQuestLog && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[60] bg-black/60 backdrop-blur-sm pointer-events-auto font-mono flex items-center justify-center p-4`}>
-          <div 
-             className="absolute inset-0 bg-[radial-gradient(#1c1e2f_1px,transparent_1px)] [background-size:4px_4px] opacity-30" 
-             onClick={() => { playSound.click(); setShowQuestLog(false); }}
-             onPointerDown={() => { playSound.click(); setShowQuestLog(false); }}
-          ></div>
-          
-          <section className="relative w-[90%] sm:w-[80%] md:w-[70%] max-w-2xl bg-[#1A1C2C] border-2 md:border-4 border-[#564334] rounded-none shadow-[8px_8px_0_0_rgba(0,0,0,0.6)] flex flex-col max-h-[80vh] overflow-hidden pointer-events-auto">
-            {/* Header */}
-            <div className="bg-[#323445] border-b-2 md:border-b-4 border-[#564334] p-1.5 px-3 md:p-4 flex justify-between items-center relative">
-              <div className="flex items-center gap-1.5 md:gap-3 shrink-0">
-                <span className="material-symbols-outlined text-[#ffb77d] text-lg md:text-3xl">scrollable_header</span>
-                <h2 className="text-[#ffb77d] text-[10px] md:text-lg uppercase tracking-widest font-black leading-tight">Jurnal Quest</h2>
-              </div>
-              <button 
-                onClick={() => { playSound.click(); setShowQuestLog(false); }}
-                onPointerDown={() => { playSound.click(); setShowQuestLog(false); }}
-                className="w-6 h-6 md:w-10 md:h-10 shrink-0 bg-red-900/50 border md:border-2 border-red-950 flex items-center justify-center text-white hover:bg-red-600 transition-colors active:translate-y-1 shadow-[0_2px_0_0_rgba(0,0,0,1)] active:shadow-none"
-              >
-                <span className="material-symbols-outlined text-[10px] md:text-base">close</span>
-              </button>
-            </div>
-
-            {/* List */}
-            <div className="p-2 md:p-6 overflow-y-auto flex flex-col gap-1.5 md:gap-3 custom-scrollbar">
-              {QUESTS.map(quest => (
-                <div key={quest.id} className={`p-1.5 md:p-3 border ${quest.completed ? 'bg-[#181a2a] border-[#37946E] opacity-70' : 'bg-[#272939] border-[#ffb77d]'} flex flex-row items-center justify-between gap-2 md:gap-3 transition-all hover:translate-x-1`}>
-                  <div className="flex flex-row items-center gap-2 md:gap-3 flex-1 min-w-0">
-                    <div className={`flex-shrink-0 w-5 h-5 md:w-8 md:h-8 flex items-center justify-center border md:border-2 ${quest.completed ? 'bg-[#37946E] border-[#e1e1f7] text-[#e1e1f7]' : 'bg-[#181a2a] border-[#ffb77d] text-[#ffb77d]'}`}>
-                      <span className="material-symbols-outlined text-[10px] md:text-sm leading-none">{quest.completed ? "desktop_windows" : "hourglass_empty"}</span>
-                    </div>
-                    <div className="flex-grow min-w-0 flex flex-col justify-center">
-                      <h3 className={`text-[9px] md:text-base uppercase tracking-wider font-bold leading-tight truncate ${quest.completed ? 'text-[#e1e1f7] line-through decoration-2 decoration-[#37946E]' : 'text-[#ffb77d]'}`}>{quest.title}</h3>
-                      <p className="text-[#ddc1ae] text-[7px] md:text-xs leading-tight mt-0.5 truncate">{quest.desc}</p>
-                    </div>
-                  </div>
-                  {quest.completed && (
-                    <div className="flex-shrink-0 ml-1">
-                      <span className="text-[#37946E] font-bold text-[7px] md:text-xs uppercase tracking-widest bg-[#101222] px-1 md:px-2 py-0.5 md:py-1 border border-[#37946E] leading-none block">Selesai</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            
-            <div className="bg-[#323445] border-t-4 border-[#564334] p-3 text-center text-[#ddc1ae] text-xs uppercase tracking-widest">
-              Lengkapi semua material untuk membangun Masjid Agung.
-            </div>
-          </section>
-        </div>
+        <QuestLogModal
+          isSidebarOpen={isSidebarOpen}
+          quests={QUESTS}
+          onClose={() => setShowQuestLog(false)}
+        />
       )}
 
       {/* PUSTAKA SEJARAH (LORE) OVERLAY */}
       {showLore && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[60] bg-black/60 backdrop-blur-sm pointer-events-auto font-mono flex items-center justify-center p-4`}>
-          <div 
-             className="absolute inset-0 bg-[radial-gradient(#1c1e2f_1px,transparent_1px)] [background-size:4px_4px] opacity-30" 
-             onClick={() => { playSound.click(); setShowLore(false); }}
-             onPointerDown={() => { playSound.click(); setShowLore(false); }}
-          ></div>
-          
-          <section className="relative w-full max-w-2xl bg-[#1A1C2C] border-2 border-[#564334] rounded-none shadow-[8px_8px_0_0_rgba(0,0,0,0.6)] flex flex-col pointer-events-auto animate-[slideDown_0.3s_ease-out_forwards] max-h-[85vh]">
-            {/* Header */}
-            <div className="bg-[#323445] border-b-2 border-[#564334] p-4 flex justify-between items-center relative">
-              <div className="flex items-center gap-3">
-                <span className="material-symbols-outlined text-[#ffb77d] text-2xl">menu_book</span>
-                <h2 className="text-[#ffb77d] text-base md:text-xl uppercase tracking-widest font-black">Pustaka Sejarah</h2>
-              </div>
-              <button 
-                  onClick={() => { playSound.click(); setShowLore(false); }}
-                  className="w-10 h-10 flex items-center justify-center bg-[#1A1C2C] hover:bg-red-900 border-2 border-[#564334] hover:border-red-500 text-[#ddc1ae] hover:text-white transition-colors group cursor-pointer"
-              >
-                 <span className="material-symbols-outlined text-base group-hover:scale-110 transition-transform">close</span>
-              </button>
-            </div>
-            
-            {/* Content */}
-            <div className="p-4 md:p-6 bg-[#181a2a] overflow-y-auto flex flex-col gap-4">
-               {Object.entries(LORE_ENTRIES).map(([id, lore]) => {
-                  const isUnlocked = completedNpcs.includes(lore.unlockNpcId);
-                  
-                  // Hide 'kijaga' completely if it's not unlocked yet
-                  if (id === 'kijaga' && !isUnlocked) {
-                      return null;
-                  }
-
-                  return (
-                    <div key={id} className={`p-4 border-l-4 transition-all ${isUnlocked ? 'bg-[#323445] border-[#ff8c00]' : 'bg-[#1e2235] border-slate-700 opacity-60'}`}>
-                       <div className="flex items-center gap-3 mb-2">
-                           {isUnlocked ? (
-                               <span className="material-symbols-outlined text-emerald-400">lock_open</span>
-                           ) : (
-                               <span className="material-symbols-outlined text-slate-500">lock</span>
-                           )}
-                           <h3 className={`font-bold ${isUnlocked ? 'text-[#e1e1f7]' : 'text-slate-400'} uppercase tracking-wide`}>{isUnlocked ? lore.title : "Catatan Terkunci"}</h3>
-                       </div>
-                       <p className={`text-sm leading-relaxed ${isUnlocked ? 'text-[#ddc1ae] italic font-serif text-base' : 'text-slate-500 font-mono text-xs'}`}>
-                          {isUnlocked ? lore.unlockContent : lore.lockedContent}
-                       </p>
-                       {isUnlocked && (
-                           <div className="mt-3 text-xs text-sky-300 font-mono border-t border-white/10 pt-2 opacity-80">
-                               Sumber: {lore.source}
-                           </div>
-                       )}
-                    </div>
-                  );
-               })}
-            </div>
-          </section>
-        </div>
+        <LoreModal
+          isSidebarOpen={isSidebarOpen}
+          completedNpcs={completedNpcs}
+          onClose={() => setShowLore(false)}
+        />
       )}
 
       {/* PAUSE MENU OVERLAY */}
       {isPaused && (
-        <div className={`fixed inset-0 ${isSidebarOpen ? 'md:pl-64' : ''} transition-all duration-300 z-[60] bg-black/60 backdrop-blur-sm pointer-events-auto font-mono flex items-center justify-center p-4`}>
-          <div 
-             className="absolute inset-0 bg-[radial-gradient(#1c1e2f_1px,transparent_1px)] [background-size:4px_4px] opacity-30"
-             onClick={() => { playSound.click(); setIsPaused(false); }}
-             onPointerDown={() => { playSound.click(); setIsPaused(false); }}
-          ></div>
-          
-          {/* Decorative Elements for UI Layering */}
-          <div className="absolute left-8 bottom-8 z-[61] p-4 bg-[#1A1C2C]/80 border-2 border-[#564334] text-[#e1e1f7] max-w-sm hidden md:block pointer-events-none">
-            <p className="mb-2 text-[#ffb77d] italic text-sm">"Beristirahatlah sejenak, wahai pengelana. Dunia Bintoro menanti langkahmu selanjutnya."</p>
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 bg-[#ff8c00] border border-[#623200]">
-                <img className="w-full h-full object-cover" src="https://lh3.googleusercontent.com/aida-public/AB6AXuCpgl_zbL6dEkiHlM3ize6gLPFRtlhhnuRMYeBg7u2nDtg4SnJinIKQfwpxbF68nNSWNjiUvRkR9LSwhqnoOt7WNaPPz2SHC54qTqOKnyhvpJkP3rfmlTna1cgvC2rxzhhHm-WX_CcvZv2AlQdev-Q9IzNS7JJFmd7miHOXRgvj8WOZWYXZvPm7zlOlglJwWevjcdOfpX_gsfsOnbJfCcoldeIOh_RfjZjW2t8XK11s7NKum1jq5NET5xep8OM1HQNMcRGerGjojdA" alt="Ki Ageng" />
-              </div>
-              <span className="text-[10px] uppercase font-bold text-[#e9c400] tracking-widest">Ki Ageng</span>
-            </div>
-          </div>
-
-          <section className="relative w-[90%] md:w-[320px] md:absolute md:right-16 md:top-1/2 md:-translate-y-1/2 p-4 md:p-8 bg-[#1A1C2C] border-4 border-[#564334] rounded-none shadow-[8px_8px_0_0_rgba(0,0,0,0.5)] flex flex-col gap-4 md:gap-6 max-h-[90vh] overflow-y-auto">
-            {/* Menu Header */}
-            <div className="text-center relative mt-4 md:mt-0">
-              <div className="absolute -top-10 md:-top-14 left-1/2 -translate-x-1/2 bg-[#ff8c00] text-[#623200] px-4 py-1 border-2 border-[#623200] shadow-[4px_4px_0_0_rgba(0,0,0,0.3)]">
-                <h2 className="font-mono text-sm uppercase tracking-widest animate-pulse font-bold">Menu</h2>
-              </div>
-              <div className="h-1 w-full bg-[#564334] mt-2"></div>
-            </div>
-
-            {/* Menu Buttons */}
-            <div className="flex flex-col gap-4">
-              <button 
-                onClick={() => { playSound.click(); setIsPaused(false); }}
-                className="group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">arrow_back</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Kembali</span>
-                </div>
-              </button>
-
-              <button 
-                onClick={() => { playSound.click(); setIsPaused(false); setShowQuestLog(true); }}
-                className="group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none md:hidden"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">scrollable_header</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Jurnal Quest</span>
-                </div>
-              </button>
-
-              <button 
-                onClick={() => { playSound.click(); setIsPaused(false); setShowMap(true); }}
-                className="group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none md:hidden"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">map</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Peta Bintoro</span>
-                </div>
-              </button>
-
-              <button 
-                onClick={() => { playSound.click(); setIsPaused(false); setShowLeaderboard(true); }}
-                className="group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none md:hidden"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">trophy</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Klasemen</span>
-                </div>
-              </button>
-
-              <button 
-                onClick={() => { playSound.click(); setIsPaused(false); setShowLore(true); }}
-                className="group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none md:hidden"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">menu_book</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Pustaka Sejarah</span>
-                </div>
-              </button>
-
-              <div>
-                <button 
-                  onClick={() => { playSound.click(); setShowSettings(!showSettings); }}
-                  className="w-full group relative bg-[#323445] border-2 border-[#ddc1ae] p-4 flex items-center justify-between transition-all hover:bg-[#ff8c00] hover:border-[#623200] shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-[#623200]">settings</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-[#e1e1f7] group-hover:text-[#623200] uppercase tracking-wider text-[10px]">Pengaturan</span>
-                    </div>
-                  </div>
-                </button>
-                {showSettings && (
-                  <div className="bg-[#181a2a] border-2 border-t-0 border-[#ddc1ae] p-4 flex flex-col gap-2">
-                    <button 
-                      onClick={toggleFullscreen}
-                      className="w-full bg-[#323445] hover:bg-[#43465e] border border-[#564334] p-3 text-left font-bold text-[#e1e1f7] text-[10px] uppercase flex items-center gap-2 transition-colors"
-                    >
-                      <span className="material-symbols-outlined text-[14px]">
-                        {isFullscreen ? "fullscreen_exit" : "fullscreen"}
-                      </span>
-                      {isFullscreen ? "Keluar Layar Penuh" : "Layar Penuh"}
-                    </button>
-                    <button 
-                      onClick={() => setLowGraphics(!lowGraphics)}
-                      className="w-full bg-[#323445] hover:bg-[#43465e] border border-[#564334] p-3 text-left font-bold text-[#e1e1f7] text-[10px] uppercase flex items-center justify-between transition-colors"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="material-symbols-outlined text-[14px]">
-                          {lowGraphics ? "speed" : "high_quality"}
-                        </span>
-                        Grafis Rendah
-                      </div>
-                      <div className={`w-8 h-4 rounded-full p-0.5 transition-colors ${lowGraphics ? 'bg-emerald-500' : 'bg-[#181a2a]'}`}>
-                        <div className={`w-3 h-3 bg-white rounded-full transition-transform ${lowGraphics ? 'translate-x-4' : 'translate-x-0'}`}></div>
-                      </div>
-                    </button>
-                    <span className="text-[#ddc1ae] text-[10px] font-bold uppercase tracking-widest">Volume Audio</span>
-                    <div className="flex items-center gap-2">
-                      <span className="material-symbols-outlined text-[#ffb77d] text-sm">volume_down</span>
-                      <input 
-                        type="range" 
-                        min="0" 
-                        max="100" 
-                        value={volume}
-                        onChange={(e) => setVolume(parseInt(e.target.value))}
-                        className="w-full accent-[#ff8c00] h-2 bg-[#323445] rounded-full appearance-none cursor-pointer"
-                      />
-                      <span className="material-symbols-outlined text-[#ffb77d] text-sm">volume_up</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <button 
-                onClick={() => { 
-                  playSound.click(); 
-                  setIsPaused(false); 
-                  setInventory([]);
-                  setCompletedNpcs([]);
-                  changeAppState("game"); 
-                  syncStateToFirebase({ appState: "game", inventory: [], completedNpcs: [] });
-                }}
-                className="group relative bg-red-900/50 border-2 border-red-950 p-4 flex items-center justify-between transition-all hover:bg-red-600 hover:border-red-800 shadow-[0_4px_0_0_#000] active:translate-y-1 active:shadow-none"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="material-symbols-outlined text-[#ffb77d] group-hover:text-white">refresh</span>
-                  <span className="font-bold text-[#e1e1f7] group-hover:text-white uppercase tracking-wider text-[10px]">Ke Ki Jaga</span>
-                </div>
-              </button>
-            </div>
-            
-            {/* Footer Stats in Menu */}
-            <div className="mt-2 pt-4 border-t-4 border-[#564334] flex flex-col gap-2 font-mono text-sm">
-                <div className="flex justify-between">
-                    <span className="text-[#ddc1ae]">Waktu Main:</span>
-                    <span className="font-bold text-[#ffb77d]">{new Date(playTimeSeconds * 1000).toISOString().substr(11, 8)}</span>
-                </div>
-                <div className="flex justify-between">
-                    <span className="text-[#ddc1ae]">Emas:</span>
-                    <span className="text-[#e9c400] font-bold">1,478G</span>
-                </div>
-            </div>
-          </section>
-        </div>
+        <PauseModal
+          isSidebarOpen={isSidebarOpen}
+          showSettings={showSettings}
+          isFullscreen={isFullscreen}
+          lowGraphics={lowGraphics}
+          volume={volume}
+          bgmEnabled={bgmEnabled}
+          sfxEnabled={sfxEnabled}
+          playTimeSeconds={playTimeSeconds}
+          completedQuestsCount={QUESTS.filter((q) => q.completed).length}
+          totalQuestsCount={QUESTS.length}
+          onClose={() => setIsPaused(false)}
+          onToggleSettings={() => setShowSettings((prev) => !prev)}
+          onToggleFullscreen={toggleFullscreen}
+          onToggleLowGraphics={() => setLowGraphics((prev) => !prev)}
+          onChangeVolume={setVolume}
+          onToggleBgm={() => setBgmEnabled((prev) => !prev)}
+          onToggleSfx={() => setSfxEnabled((prev) => !prev)}
+          onOpenQuestLog={() => { setIsPaused(false); setShowQuestLog(true); }}
+          onOpenMap={() => { setIsPaused(false); setShowMap(true); }}
+          onOpenLeaderboard={() => { setIsPaused(false); setShowLeaderboard(true); }}
+          onOpenLore={() => { setIsPaused(false); setShowLore(true); }}
+          onResetToGate={() => {
+            setIsPaused(false);
+            setInventory([]);
+            setCompletedNpcs([]);
+            changeAppState("game");
+            syncStateToFirebase({ appState: "game", inventory: [], completedNpcs: [] });
+          }}
+        />
       )}
 
       {/* ACHIEVEMENT OVERLAY */}
       {showAchievement && (
         <div className="absolute inset-0 z-[110] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm pointer-events-auto font-sans" onClick={() => { playSound.click(); setShowAchievement(false); }}>
           <div className="w-[90%] max-w-[600px] p-6 bg-[#1A1C2C]/95 backdrop-blur-xl rounded-[2rem] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.5)] flex flex-row items-center gap-6 border border-[#ddc1ae]/20 text-left relative overflow-hidden animate-[scaleIn_0.3s_ease-out_forwards]" onClick={e => e.stopPropagation()}>
-            {/* Glowing Medal Icon */}
             <div className="relative shrink-0 hidden sm:block">
               <div className="absolute inset-0 bg-[#37946E]/30 blur-2xl rounded-full"></div>
               <img alt="Glowing Green Medal" className="relative w-24 h-24 md:w-32 md:h-32 drop-shadow-[0_0_15px_rgba(55,148,110,0.8)] rounded-full" src="/assets/medal-lowcortisol.jpg"/>
             </div>
-            {/* Right Side */}
             <div className="flex-1 flex flex-col justify-center">
               <div className="mb-2">
                 <div className="flex items-center gap-2 mb-2">
@@ -3321,40 +3776,19 @@ function AppInner() {
                   Kamu memilih jalan damai. Hormon stresmu menurun drastis di pinggir sungai Bintoro.
                 </p>
               </div>
-              {/* sleek Button */}
               <div className="mt-4">
-                <button onClick={() => { playSound.click(); setShowAchievement(false); }} className="w-full sm:w-auto bg-[#37946E] hover:bg-emerald-600 text-white font-bold py-2.5 px-6 rounded-xl transition-all duration-300 transform active:scale-95 shadow-[0_8px_20px_-6px_rgba(55,148,110,0.6)] flex items-center justify-center gap-2">
+                <button onClick={() => { playSound.click(); setShowAchievement(false); }} className="w-full sm:w-auto bg-[#37946E] hover:bg-emerald-600 text-white font-bold py-2.5 px-6 rounded-xl transition-all duration-300 transform active:scale-95 shadow-[0_8px_20px_-6px_rgba(55,148,110,0.6)] flex items-center justify-center gap-2 cursor-pointer">
                   Lanjut Santai
                   <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
                 </button>
               </div>
             </div>
-            {/* Decorative Elements */}
-            <div className="absolute -top-1 -right-1 w-12 h-12 bg-orange-500/20 blur-xl rounded-full"></div>
-            <div className="absolute -bottom-1 -left-1 w-12 h-12 bg-blue-500/20 blur-xl rounded-full"></div>
           </div>
         </div>
       )}
 
-      {/* WASTED OVERLAY */}
-      {isWasted && (
-        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black/80 backdrop-blur-md px-4 pointer-events-auto">
-          <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_150px_rgba(220,38,38,0.3)] z-0"></div>
-
-          <h1 className="text-6xl sm:text-8xl font-black text-red-500 tracking-[0.2em] drop-shadow-[0_4px_20px_rgba(239,68,68,0.8)] mb-8 animate-pulse z-10 uppercase text-center">WASTED</h1>
-          <p className="text-slate-200 text-xl text-center max-w-2xl bg-white/5 backdrop-blur-2xl rounded-3xl border border-red-500/50 p-8 shadow-2xl mb-10 z-10 italic font-serif">
-             "{NPC_QUIZ[activeNpcId].questions[currentQuestionIndex].wrongReply}" <br/><br/>
-             <span className="text-red-400 not-italic font-mono text-sm tracking-widest uppercase">Pengetahuan sejarahmu kurang tajam, pengembara.</span>
-          </p>
-          <button onClick={() => { playSound.click(); setIsWasted(false); setCurrentQuestionIndex(0); setShowChat(false); }} 
-                  className="bg-white/10 hover:bg-red-500/20 border border-white/20 text-white px-10 py-4 rounded-xl uppercase tracking-widest active:scale-95 font-bold z-10 transition-all font-mono drop-shadow-lg">
-             Coba Lagi
-          </button>
-        </div>
-      )}
-
       {showLegal && <LegalModal onClose={() => setShowLegal(false)} />}
-      {showLeaderboard && <LeaderboardModal onClose={() => setShowLeaderboard(false)} />}
+      {showLeaderboard && <LeaderboardModal onClose={() => setShowLeaderboard(false)} currentUserId={currentUser?.uid} />}
 
       {/* VIGNETTE OVERLAY */}
       <div className="absolute inset-0 pointer-events-none shadow-[inset_0_0_150px_rgba(0,0,0,0.7)] z-10"></div>

@@ -99,3 +99,19 @@ canvas {
   animation: none !important;
   opacity: 1 !important;
 }
+
+@keyframes rotateDevice {
+  0%, 15% { transform: rotate(0deg) scale(1); }
+  45%, 55% { transform: rotate(-90deg) scale(1.1); }
+  85%, 100% { transform: rotate(0deg) scale(1); }
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: translateY(-30px) scale(0.9); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.intro-root > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1),
+.intro-root > div:nth-of-type(4) > div:nth-of-type(1) > div:nth-of-type(2) > span:nth-of-type(1) {
+  display: none !important;
+}

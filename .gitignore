@@ -1,5 +1,6 @@
 node_modules/
 build/
+build-server/
 dist/
 coverage/
 .DS_Store
@@ -26,3 +27,5 @@ firebase-applet-config.json
 .vite/
 .next/
 out/
+
+.aistudio/

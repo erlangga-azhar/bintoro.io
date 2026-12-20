@@ -2,26 +2,48 @@
   "entities": {
     "UserProgress": {
       "title": "User Progress",
-      "description": "Stores user state, inventory, and avatar.",
+      "description": "Private player progress, inventory, and preferences owned strictly by the authenticated user.",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "name": { "type": "string" },
-        "avatar": { "type": "string" },
-        "appState": { "type": "string" },
-        "inventory": { "type": "array", "items": { "type": "string" } },
-        "completedNpcs": { "type": "array", "items": { "type": "string" } },
-        "playTimeSeconds": { "type": "number", "description": "Total play time in seconds" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 15 },
+        "avatar": { "type": "string", "maxLength": 1048576 },
+        "appState": { "type": "string", "maxLength": 20 },
+        "inventory": { "type": "array" },
+        "completedNpcs": { "type": "array" },
+        "hasSeenTutorial": { "type": "boolean" },
+        "selectedEquipment": { "type": "string", "maxLength": 40 },
+        "playTimeSeconds": { "type": "number", "description": "Total active play time in seconds." },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["userId", "name", "avatar", "appState", "inventory", "completedNpcs"]
+      "required": ["userId", "name", "avatar", "appState", "inventory", "completedNpcs", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Public compact ranking projection for ordered Firestore leaderboard queries.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 15 },
+        "avatar": { "type": "string", "maxLength": 131072 },
+        "completedCount": { "type": "number", "description": "Number of completed NPC quests (0-20)." },
+        "inventoryCount": { "type": "number", "description": "Number of collected relics (0-20)." },
+        "playTimeSeconds": { "type": "number", "description": "Total active play time in seconds." },
+        "hasFinished": { "type": "boolean", "description": "Whether player obtained Surya Majapahit." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "avatar", "completedCount", "inventoryCount", "playTimeSeconds", "hasFinished", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProgress" },
-      "description": "User progress data."
+      "description": "Owner-only user progress data."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Public compact leaderboard entries ordered server-side."
     }
   }
 }
